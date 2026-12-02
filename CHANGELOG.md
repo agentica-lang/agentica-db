@@ -4,7 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-Needs Agentica 0.35.0 or later (`agentica = "0.35.0"` in `agentica.toml`); CI runs it on Agentica 0.35.0.
+Needs Agentica 0.40.0 or later (`agentica = "0.40.0"` in `agentica.toml`); CI runs it on Agentica 0.40.0.
 
 ### Added
 
@@ -13,7 +13,8 @@ Needs Agentica 0.35.0 or later (`agentica = "0.35.0"` in `agentica.toml`); CI ru
 
 ### Changed
 
-- **Breaking:** the package needs Agentica 0.35.0 or later: the check of the keys of an `Orm.patch` compares `JSON.Value`s with `!=`, which ignores key order since 0.35.0. On 0.35 `JSON.parse` and `JSON.encode` keep the key order, so the old check, which re-encoded both sides and counted on sorted keys, refused valid changes whose keys were not in the order of the schema.
+- **Breaking:** the package needs Agentica 0.40.0: it depends on `pool-0.2.0` (was `pool-0.1.3`), whose module moved to `src/` because Agentica 0.40 imports a package's modules only from there, so with `pool-0.1.3` an app had to force `pool-0.2.0` with `override = true`; the tests use `prop-0.5.0` for the same reason. `DbPool` and the API of `pool` do not change.
+- **Breaking:** the code of the Orm needs Agentica 0.35.0 or later: the check of the keys of an `Orm.patch` compares `JSON.Value`s with `!=`, which ignores key order since 0.35.0. On 0.35 `JSON.parse` and `JSON.encode` keep the key order, so the old check, which re-encoded both sides and counted on sorted keys, refused valid changes whose keys were not in the order of the schema.
 
 ## [0.13.0] - 2026-11-16
 

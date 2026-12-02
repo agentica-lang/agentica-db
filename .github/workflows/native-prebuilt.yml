@@ -26,8 +26,8 @@ jobs:
     uses: agentica-lang/packages/.github/workflows/native-prebuilt.yml@ed805750db83fb8ee7c6b8eb645d179b2dbc55a7
     with:
       module: db_sqlite
-      agentica-version: 0.35.0
-      agentica-sha256: 379b0494b84c89b121d089fab9b21879e939a4dd7e89661f6be34e70f13f6322
+      agentica-version: 0.40.0
+      agentica-sha256: e1a2cf86af96533bafa8825b353515a9e465c16b5769a5db7998be464fa1c281
       prepare: $PYTHON -I tools/sqlite_amalgamation.py build/sqlite
       extra-args: -DDB_SQLITE_STATIC -Ibuild/sqlite native/sqlite_static.c -lm
       dry-run: true
@@ -39,7 +39,7 @@ jobs:
     uses: agentica-lang/packages/.github/workflows/native-prebuilt.yml@ed805750db83fb8ee7c6b8eb645d179b2dbc55a7
     with:
       module: db_sqlite
-      agentica-version: 0.35.0
-      agentica-sha256: 379b0494b84c89b121d089fab9b21879e939a4dd7e89661f6be34e70f13f6322
+      agentica-version: 0.40.0
+      agentica-sha256: e1a2cf86af96533bafa8825b353515a9e465c16b5769a5db7998be464fa1c281
       prepare: $PYTHON -I tools/sqlite_amalgamation.py build/sqlite
       extra-args: -DDB_SQLITE_STATIC -Ibuild/sqlite native/sqlite_static.c -lm
