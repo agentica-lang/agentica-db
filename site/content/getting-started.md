@@ -6,14 +6,14 @@ description: Install the package, get the system library of your database and ru
 
 ## Install
 
-Install [Agentica](https://www.agentica-lang.com/agentica/getting-started/) 0.31.0 or later for the tag `0.13.0`, and a C compiler (`cc`, or `CC`; on Debian `gcc` and `libc6-dev`) where a program that imports a driver of the package first runs or is compiled: Agentica builds the native SQLite, PostgreSQL or MySQL module of each driver the program imports then (see [SQLite](/databases/sqlite/#drivers)). Without a compiler Agentica prints a warning (`warning: native module db_sqlite not built: ...`) and the program runs the FFI drivers, which are slower. agentica-db is a package: you add it to the `agentica.toml` of your project as a dependency on its git repository.
+Install [Agentica](https://www.agentica-lang.com/agentica/getting-started/) 0.40.0 or later for the tag `0.14.0`, and a C compiler (`cc`, or `CC`; on Debian `gcc` and `libc6-dev`) where a program that imports a driver of the package first runs or is compiled: Agentica builds the native SQLite, PostgreSQL or MySQL module of each driver the program imports then (see [SQLite](/databases/sqlite/#drivers)). Without a compiler Agentica prints a warning (`warning: native module db_sqlite not built: ...`) and the program runs the FFI drivers, which are slower. agentica-db is a package: you add it to the `agentica.toml` of your project as a dependency on its git repository.
 
 ```toml
 [dependencies]
-db = { git = "https://github.com/agentica-lang/agentica-db", tag = "0.13.0" }
+db = { git = "https://github.com/agentica-lang/agentica-db", tag = "0.14.0" }
 ```
 
-Or run `agentica add db https://github.com/agentica-lang/agentica-db --tag 0.13.0`, which writes that line and `agentica.lock` and puts the files in `deps/db/`. After you write or edit the dependencies by hand, run `agentica update`; `agentica install` puts back `deps/` from the `agentica.lock` you have, as in a fresh clone.
+Or run `agentica add db https://github.com/agentica-lang/agentica-db --tag 0.14.0`, which writes that line and `agentica.lock` and puts the files in `deps/db/`. After you write or edit the dependencies by hand, run `agentica update`; `agentica install` puts back `deps/` from the `agentica.lock` you have, as in a fresh clone.
 
 The package is the root of the repository from 0.13.0 on, so the dependency takes no `subdir`. The releases 0.4.0 to 0.12.0 have it in the `src/db` folder: with those tags, and with a `ref = "COMMIT"` of `main` older than 0.13.0, add `subdir = "src/db"`. The imports are the same in all of them.
 
