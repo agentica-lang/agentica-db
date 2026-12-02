@@ -14,4 +14,6 @@ A project that needs only the pool installs it alone:
 agentica add pool https://github.com/agentica-lang/packages --tag pool-0.2.0 --subdir pool
 ```
 
+The tag `pool-0.2.0` needs Agentica 0.40.0 or later.
+
 `DbPool` takes the settings of the pool as its own options, with the same names and defaults (see the [connection pool](/production/pooling/)). A project that imports `pkg/db/db_pool` gets the `pool` package as a dependency of `db`.
