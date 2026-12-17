@@ -10,8 +10,8 @@ permissions:
 
 env:
   # The package needs Agentica 0.40.0 or later: .github/actions/agentica
-  # builds the commit of the tag 0.40.0 of agentica-lang/agentica.
-  AGENTICA_COMMIT: f59e9debb77f110b33dde6d7cfea27730c6f3e20
+  # builds the commit of the tag 0.46.0 of agentica-lang/agentica.
+  AGENTICA_COMMIT: d54761ab3d46bfb7a23473c4de1351c692240688
 
 jobs:
   # The whole suite runs twice, once per MySQL server: MariaDB 11 and MySQL 8.4 differ (MySQL does not prepare
