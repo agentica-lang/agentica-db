@@ -53,6 +53,7 @@ site: site-sass $(THEME)/highlight/node_modules
 site-serve: site-sass
 	hugo server --source site
 
-# Runs `agentica check` on every agentica block of site/content (needs agentica on PATH).
+# Runs `agentica check` on every agentica block of site/content and skills (needs agentica on PATH).
 site-samples:
 	tools/check-site-samples.sh
+	tools/check-site-samples.sh skills

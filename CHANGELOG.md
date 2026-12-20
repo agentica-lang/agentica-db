@@ -4,6 +4,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Agent Skill in `skills/db/SKILL.md` (with `references/` for ORM, pooling, migrations, and database differences) for AI agents writing programs that depend on `db`.
+
 ## [0.16.0] - 2026-12-20
 
 Needs Agentica 0.40.0 or later (`agentica = "0.40.0"` in `agentica.toml`); CI runs it on Agentica 0.46.0.

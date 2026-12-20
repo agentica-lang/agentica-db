@@ -22,7 +22,7 @@ mkdir -p "$work/deps/db"
 cp "$db_root/agentica.toml" "$db_root"/*.agc "$work/deps/db/"
 for folder in "$db_root"/*/; do
   case "$(basename "$folder")" in
-    specs|test|examples|properties|site|tools|deps|build|tmp) continue ;;
+    specs|test|examples|properties|site|tools|skills|deps|build|tmp) continue ;;
   esac
   cp -r "$folder" "$work/deps/db/$(basename "$folder")"
 done
