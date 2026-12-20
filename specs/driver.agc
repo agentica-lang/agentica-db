@@ -169,6 +169,7 @@ struct State
   adapter: String
   last: Outcome
   checked: Bool
+  constraint: Optional[String] = none
 end
 
 struct Handled
@@ -339,6 +340,7 @@ def act(state: State, req: Request) -> Handled
     Request.OrmQuery(a) -> reply_ok(with_params(state, a.sql, a.params, &orm_query))
     Request.OrmPartialQuery(a) -> reply_ok(with_params(state, a.sql, a.params, &partial_query))
     Request.OrmQueryAs(a) -> reply_ok(orm_query_as(state, Cells.expand(a.sql)))
+    Request.OrmBlob(a) -> reply_ok(orm_blob(state, a.sql))
     Request.OrmDecode(a) -> reply_ok(orm_decode(state, a.sql))
     Request.OrmCheck(a) -> reply_ok(orm_check(state, a.schema))
     Request.OrmInsert(a) -> reply_ok(orm_insert(state, a))
@@ -411,6 +413,11 @@ def act_expecting(state: State, expectation: Expectation) -> Handled
     Expectation.ExpectHides(a) ->
       wanted = Cells.expand(a.text)
       expect(state, judge_failure(state.last, "never showing", wanted) do |message| not message.include?(wanted) end)
+    Expectation.ExpectConstraint(a) ->
+      actual = state.constraint.unwrap_or("")
+      return expect(state, "") if a.text.split(" or ").any? do |name| actual == name end
+
+      expect(state, "expected constraint #{a.text}, got #{actual}")
     Expectation.ExpectKind(a) -> expect(state, judge_kind(state.last, Cells.expand(a.kind)))
   end
 end
@@ -1032,7 +1039,7 @@ end
 def execute_within(state: State, sql: String, params: List[Db.Value], timeout_ms: Int) -> State
   with_conn(state) do |conn|
     case Db.execute(conn, sql, params, timeout_ms)
-      error(message) -> return failed(state, message.message)
+      error(e) -> return failed(state, e.message).with(constraint: Db.constraint(e))
       ok(count) -> return recorded(state, Outcome.Counted(count))
     end
   end
@@ -1197,6 +1204,16 @@ def orm_query_as(state: State, sql: String) -> State
     case found
       error(message) -> return failed(state, message.message)
       ok(names) -> return recorded(state, Outcome.Rows(names.map do |name| {"name": Db.Value.Text(name)} end))
+    end
+  end
+end
+
+def orm_blob(state: State, sql: String) -> State
+  with_conn(state) do |conn|
+    found = Orm.query_as(conn, sql, []) do |row| Db.blob(row, "data") end
+    case found
+      error(e) -> return failed(state, e.message)
+      ok(blobs) -> return recorded(state, Outcome.Rows(blobs.map do |b| {"data": Db.Value.Blob(b)} end))
     end
   end
 end
@@ -2272,7 +2289,7 @@ end
 # Marks the last outcome as checked, and replies with the verdict: the empty string when it is what the request
 # expects, else what went wrong.
 def expect(state: State, verdict: String) -> Handled
-  checked = State(conns: state.conns, pools: state.pools, adapter: state.adapter, last: state.last, checked: true)
+  checked = state.with(checked: true)
   return reply_ok(checked) if verdict.empty?
 
   Handled(state: checked, reply: verdict)

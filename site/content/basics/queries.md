@@ -87,3 +87,13 @@ end
 ## One statement
 
 Only the first and only statement of the string runs. Two statements are an error, and so is a result with two columns of the same name: give them an alias.
+
+## Identify a violated constraint
+
+In the `error(e)` branch, `Db.constraint(e)` gives an `Optional[String]`. Keep the original error and use this function to read its metadata. The error kind and details used for constraint names are private to the package.
+
+- PostgreSQL gives the constraint name from the server diagnostic, independent of the language of the message.
+- MySQL and MariaDB give the key as printed in English duplicate entry errors (1062), for example `email` or `users.email`, and the foreign key constraint in errors 1451 and 1452 when the message names it.
+- SQLite error 19 gives the columns for UNIQUE and NOT NULL, such as `users.team, users.email`, or the index name for a unique expression index. SQLite does not report the declared UNIQUE constraint name. Foreign key failures give `none`.
+
+Other errors and unrecognized messages give `none`.

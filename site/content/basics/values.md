@@ -63,3 +63,11 @@ SQLite stores NaN as NULL. MySQL has no NaN or infinity, so a parameter that is 
 ## Text
 
 A NUL in a text is a bad input on PostgreSQL and MySQL. SQLite binds a text with its length, so a NUL is stored and read back whole.
+
+## Read a column
+
+Pass a row and a column name to `Db.int`, `Db.float`, `Db.text`, `Db.bool` or `Db.blob` for a `Result` of `Int`, `Float`, `String`, `Bool` or `Bytes`. For example, `id = try Db.int(row, "id")` reads an integer. A missing column, a NULL and a wrong type give distinct errors naming the column.
+
+For nullable columns use `Db.optional_int`, `Db.optional_float`, `Db.optional_text`, `Db.optional_bool` or `Db.optional_blob`. For example, `Db.optional_text(row, "nickname")` gives a `Result[Optional[String]]` with `ok(none)` for NULL. Missing columns and wrong types still fail.
+
+Both forms accept integer 0 and 1 for a boolean and integers from −2⁵³ through 2⁵³ for a float.

@@ -81,6 +81,19 @@ Inside a transaction pass its connection: `Db.transaction(conn) do |tx| Orm.quer
 
 Use `query_as` when a result is not one struct, such as a join or a count. Your block reads each `Db.Row`, and an `error` from the block is the error of the call.
 
+The JSON codec used by `decode_row` and schemas cannot represent `Bytes`. Read a binary column with `Db.blob` inside the block, or `Db.optional_blob` for a nullable column.
+
+```agentica
+import Db from "pkg/db/db"
+import Orm from "pkg/db/orm"
+
+def contents(conn: Db.Connection) -> Result[List[Bytes]]
+  Orm.query_as(conn, "select data from files", []) do |row|
+    Db.blob(row, "data")
+  end
+end
+```
+
 ## find
 
 `find` is the row whose key is `id`, with `id` a `Db.Value` of the kind of the key field (`Db.Value.Int` for an `Int` key). A missing row is `none`, not an error, so a web handler can answer a 404. A key of another kind is an error.

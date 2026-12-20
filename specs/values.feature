@@ -68,3 +68,20 @@ Feature: Values
       | adapter  |
       | sqlite   |
       | postgres |
+
+  Scenario Outline: Reading a binary column with query_as on <adapter>
+    Given a "<adapter>" database
+    And I execute "create temporary table files (data <type>)"
+    And I execute "insert into files values (?)" with:
+      | data         |
+      | Blob 0,1,255 |
+    When I read blobs with "select data from files"
+    Then the result is:
+      | data         |
+      | Blob 0,1,255 |
+
+    Examples:
+      | adapter  | type     |
+      | sqlite   | blob     |
+      | postgres | bytea    |
+      | mysql    | longblob |
