@@ -65,6 +65,7 @@ end
 - Tools: [migrations][migrations] and [testing][testing].
 - The databases: [SQLite][sqlite], [PostgreSQL][postgresql] and [MySQL and MariaDB][mysql].
 - [`examples/users.agc`](examples/users.agc): a users API on the ORM that runs against in-memory SQLite.
+- [`skills/db/SKILL.md`](skills/db/SKILL.md): Agent Skill for AI coding agents using this package.
 - [CHANGELOG](CHANGELOG.md).
 
 ## Development
