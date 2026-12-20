@@ -15,11 +15,12 @@
 
 - Always use `?` placeholders on every database (PostgreSQL rewrites `?` to `$n`; `jsonb` `?`/`?|`/`?&` operators are unavailable—use `jsonb_exists*`).
 - On PostgreSQL, cast placeholders when SQL context gives no type (`?::int`, `cast(? as text)`).
+- `Db.query` and `Db.execute` take a `timeout_ms:` for one call; `Db.NO_TIMEOUT` lifts the limit of the URL (on MySQL and MariaDB the client backstop still cuts it).
 - Only one statement per `Db.query`/`Db.execute` call; duplicate column names in a result are refused (alias them with `as`).
 - **Booleans**: PostgreSQL returns `Db.Value.Bool`; SQLite and MySQL return `Db.Value.Int` (`0`/`1`). `Db.bool` and `Orm` accept both.
 - **Floats**: SQLite stores `NaN` as `NULL`; MySQL rejects `NaN`/`Infinity`; PostgreSQL preserves them. Use `double` rather than 32-bit `float` in MySQL for precision.
 - **Text with NUL**: allowed on SQLite; refused as bad input on PostgreSQL and MySQL.
-- **Decimals, dates, UUIDs, JSON**: returned as `Db.Value.Text` (pass `Db.Value.Text` back in, or cast in SQL for numeric/decimal sums and averages).
+- **Decimals, dates, UUIDs, JSON**: on PostgreSQL and MySQL, returned as `Db.Value.Text` (pass `Db.Value.Text` back in, or cast in SQL for numeric/decimal sums and averages).
 
 ## Per-database differences
 
@@ -37,6 +38,6 @@
 
 ### MySQL / MariaDB
 - Uses MariaDB Connector/C (`libmariadb.so.3`, not `libmysqlclient`). Use an IP/host address (`127.0.0.1`), never `localhost` (which selects the local Unix socket).
-- URL params: `connect_timeout`, `timeout_ms`, `ssl_mode` (`required` or `verify` + `ssl_ca=PATH`), `statement_cache` (`100`; set `0` behind session-switching proxies), `batch_rows` (`100`), `batch_bytes` (`262144`).
-- Timeouts: MySQL uses `max_execution_time` (`SELECT` only, error `3024`); MariaDB uses `max_statement_time` (all statements, error `1969`). A URL `timeout_ms` also sets a fixed client read/write backstop of `timeout_ms + 10s` (hitting it drops the connection with error `2013`).
+- URL params: `connect_timeout`, `timeout_ms`, `ssl_mode` (`verify` + `ssl_ca=PATH` checks the server; `required` accepts any certificate), `statement_cache` (`100`; set `0` behind session-switching proxies), `batch_rows` (`100`), `batch_bytes` (`262144`).
+- Timeouts: MySQL uses `max_execution_time` (`SELECT` only, error `3024`); MariaDB uses `max_statement_time` (all statements, error `1969`). A URL `timeout_ms` also sets a fixed client read/write backstop of `timeout_ms` in whole seconds, rounded up, plus 10 (hitting it drops the connection with error `2013`).
 - `Db.constraint(e)` extracts key/constraint names from English error `1062` / `1451` / `1452` messages. `Db.transaction` uses `START TRANSACTION` (transactions do not nest).

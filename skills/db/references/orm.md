@@ -1,6 +1,6 @@
 # ORM (`pkg/db/orm`)
 
-`Orm` is a typed layer over `Db`. Every function takes a `Db.Connection` (including `tx` inside `Db.transaction` or `conn` inside `DbPool.with`).
+`Orm` is a typed layer over `Db`. The functions that reach the database take a `Db.Connection` (including `tx` inside `Db.transaction` or `conn` inside `DbPool.with`).
 
 ## Schema and field mapping
 
@@ -9,7 +9,7 @@
 - Supported field types: `Int`, `Float`, `Bool`, `String`, alone or wrapped in `Optional[T]` or `JSON.Field[T]`.
   - `Bool` accepts SQLite/MySQL `0`/`1` integers.
   - `Float` accepts exact `Int` up to ±2^53; non-finite floats (`NaN`, `Infinity`) fail.
-  - `numeric`, `decimal`, `date`, `timestamp`, `uuid`, `json` arrive as `Text`: map them to `String` (or cast in SQL).
+  - On PostgreSQL and MySQL, `numeric`, `decimal`, `date`, `timestamp`, `uuid` and `json` arrive as `Text`: map them to `String` (or cast in SQL).
   - `Bytes` is not supported in structs: read blobs with `Db.blob` / `Db.optional_blob` inside `Orm.query_as`.
 - `Optional[T]` maps NULL to `none`, but the column must still be present in the `SELECT`.
 - `JSON.Field[T]` distinguishes `Null` from `Absent` (column omitted from `SELECT`; writes leave `Absent` columns untouched so DB defaults or existing values stay).
@@ -24,7 +24,7 @@
   - Start: `Orm.from(schema)`
   - Filter: `Orm.where_eq(q, col, val)` (`Db.Value.Null` emits `IS NULL`), `Orm.where_in(q, col, vals)` (no `Null` items; empty list matches no rows), `Orm.where(q, sql, params)` (constant SQL only)
   - Order/page: `Orm.order_by(q, col)`, `Orm.order_by_desc(q, col)`, `Orm.limit(q, n)`, `Orm.offset(q, n)`
-  - Finish: `Orm.all(q, conn)`, `Orm.one(q, conn)`, `Orm.count(q, conn)`
+  - Finish: `Orm.all(q, conn)`, `Orm.one(q, conn)` (the first row, also when several match), `Orm.count(q, conn)` (ignores the order, the limit and the offset)
 - Invalid column names or value kinds in builder steps are deferred and returned as a `BadRequest` error by the finishing call before any SQL runs, so request-supplied column names are safe in `where_eq`, `where_in`, and `order_by`.
 
 ## Writes

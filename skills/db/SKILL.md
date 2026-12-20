@@ -13,7 +13,7 @@ Import only the modules and drivers your program uses:
 - `import Orm from "pkg/db/orm"` (re-exports `Orm.Failure`)
 - `import DbPool from "pkg/db/db_pool"`
 - `import Migrate from "pkg/db/migrate"`
-- Drivers (import only what you pass to `Db.open` or `DbPool.Options`): `pkg/db/sqlite` (`Sqlite.driver()`), `pkg/db/postgres` (`Postgres.driver()`), `pkg/db/mysql` (`Mysql.driver()`).
+- Drivers (import only what you pass to `Db.open` or `DbPool.Options`; each one builds a native C module on the first run): `pkg/db/sqlite` (`Sqlite.driver()`), `pkg/db/postgres` (`Postgres.driver()`), `pkg/db/mysql` (`Mysql.driver()`).
 
 Open one connection with `Db.open(url, [Sqlite.driver()])` and close it with `Db.close(conn)`. In a server or multi-task app, start a pool once in `main` with `DbPool.start(DbPool.Options(url: url, drivers: [Sqlite.driver()]))` and borrow connections per request with `DbPool.with(pool) do |conn| ... end`.
 
@@ -88,7 +88,6 @@ done
 - **Rebuilding an `Error` from `e.message` before `Db.constraint`**: On PostgreSQL, `Db.constraint(e)` reads `e.kind` and `e.details`. Calling `error("...: #{e.message}")` strips them and makes `Db.constraint` return `none`. Pass the original `Error`.
 - **Putting `Bytes` in an ORM struct**: The JSON codec used by `Orm.schema` and `Orm.decode_row` only supports `Int`, `Float`, `Bool`, and `String`. Read binary columns with `Db.blob(row, "col")` or `Db.optional_blob(row, "col")` inside `Orm.query_as`.
 - **Sharing a `Db.Connection` across tasks**: A connection is owned by the task that opened it and closed when that task ends; do not use it concurrently from multiple tasks. Use `DbPool` to share connections across tasks.
-- **Importing unused drivers**: Every imported driver module (`pkg/db/sqlite`, `pkg/db/postgres`, `pkg/db/mysql`) triggers building its native C module on first run. Import only the driver(s) you use.
 - **Forgetting `Optional` for nullable columns**: A NULL into a non-`Optional` struct field or `Db.int`/`Db.text`/etc. fails. Use `Optional[T]` (or `JSON.Field[T]` when a column may also be omitted from `SELECT`) and `Db.optional_*` for nullable columns.
 
 ## References
