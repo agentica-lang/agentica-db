@@ -73,9 +73,10 @@ PGRES_COMMAND_OK = 1
 PGRES_TUPLES_OK = 2
 PGRES_COPY_OUT = 3
 PGRES_COPY_IN = 4
-# The field codes of PQresultErrorField: the characters 'C' and 'M'.
+# The field codes of PQresultErrorField: the characters 'C', 'M' and 'n'.
 PG_DIAG_SQLSTATE = 67
 PG_DIAG_MESSAGE_PRIMARY = 77
+PG_DIAG_CONSTRAINT_NAME = 110
 # Type oids of pg_type.h that have a Value variant; every other type comes back as text.
 BOOL_OID = 16
 BYTEA_OID = 17
@@ -267,8 +268,9 @@ def accept(conn: Handle, res: C.Pointer, verb: String) -> Result[C.Pointer]
   end
 
   message = failure(conn, res)
+  name = pq_result_error_field(res, PG_DIAG_CONSTRAINT_NAME)
   pq_clear(res)
-  error(message)
+  PostgresStatement.failure(message, name)
 end
 
 def check_commit(res: C.Pointer, verb: String) -> Result[C.Pointer]

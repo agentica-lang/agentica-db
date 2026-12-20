@@ -137,7 +137,7 @@ struct Step
   failure: String
   rows: List[Row]
   changes: Int
-  tag: String
+  tag: String # On S_FAILED this carries PG_DIAG_CONSTRAINT_NAME.
 end
 
 # The rows of a statement that ran, its count of changes and its command status.
@@ -223,7 +223,7 @@ def finish(session: Session, first: Step) -> Result[Done]
 
       return ok(Done(rows: rows, changes: step.changes, tag: step.tag))
     elsif step.state == S_FAILED
-      return error(step.failure)
+      return PostgresStatement.failure(step.failure, step.tag)
     elsif step.state == S_ROWS
       batches = batches.push(step.rows)
     elsif step.state != S_BIG

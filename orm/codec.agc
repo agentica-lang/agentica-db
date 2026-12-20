@@ -4,6 +4,7 @@
 ## of the struct are read: a column the struct does not have is ignored, and a field with no column is left out of the
 ## JSON.Value, so a `JSON.Field` is `Absent` and any other field, an `Optional` too, is an error of the decode.
 
+import V from "../support/value"
 import Db from "../db"
 
 ## The `JSON.Value` object of `row` for the fields `members`. The value of a column goes in as it is whenever no
@@ -82,8 +83,6 @@ private
 OPTIONAL = "Optional["
 JSON_FIELD = "JSON.Field["
 NOT_NULLABLE = "NULL in a field that is not Optional or JsonField"
-# The largest Int a Float holds exactly (2^53); a bigger one could round.
-MAX_EXACT = 9007199254740992
 
 def json_field?(type: String) -> Bool = wrapped?(type, JSON_FIELD)
 
@@ -102,7 +101,7 @@ end
 def field_json(member: StructMember, value: Db.Value) -> Result[JSON.Value]
   wanted = inner_type(member.type)
   case value
-    Db.Value.Int(n) if wanted == "Bool" and (n == 0 or n == 1) -> ok(JSON.from(n == 1))
+    Db.Value.Int(n) if wanted == "Bool" and V.boolean?(n) -> ok(JSON.from(n == 1))
     Db.Value.Int(n) if wanted == "Float" -> exact(member, n)
     Db.Value.Int(n) -> ok(JSON.from(n))
     Db.Value.Float(x) -> finite(member, x)
@@ -118,7 +117,7 @@ end
 def exact(member: StructMember, n: Int) -> Result[JSON.Value] = ok(JSON.from(try exact_float(member, n)))
 
 def exact_float(member: StructMember, n: Int) -> Result[Float]
-  return error("#{member.name}: an Int too large for a Float") if n > MAX_EXACT or n < 0 - MAX_EXACT
+  return error("#{member.name}: an Int too large for a Float") if not V.exact?(n)
 
   ok(n.to_f)
 end

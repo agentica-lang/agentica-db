@@ -35,6 +35,12 @@ def check_commit(tag: String, verb: String) -> Result[Void]
   ok()
 end
 
+def failure[T](message: String, name: String) -> Result[T]
+  return error(message) if name.empty? or not message.start_with?("postgres error 23")
+
+  error(message, kind: "db.constraint", details: {"constraint": name})
+end
+
 private
 
 # PGTransactionStatusType: a transaction is open (INTRANS) or failed (INERROR).

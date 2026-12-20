@@ -549,6 +549,7 @@ enum Request
   OrmQuery(OrmQuery)
   OrmPartialQuery(OrmPartialQuery)
   OrmQueryAs(OrmQueryAs)
+  OrmBlob(OrmDecode)
   OrmDecode(OrmDecode)
   OrmDecodeTagged(OrmDecodeTagged)
   OrmCheck(OrmCheck)
@@ -576,5 +577,6 @@ enum Expectation
   ExpectExact(ExpectExact)
   ExpectMentions(ExpectMentions)
   ExpectHides(ExpectHides)
+  ExpectConstraint(ExpectExact)
   ExpectKind(ExpectKind)
 end

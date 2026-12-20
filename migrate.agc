@@ -166,23 +166,16 @@ def prefixed[T](done: Result[T]) -> Result[T]
 end
 
 def read_row(row: Db.Row) -> Result[Row]
-  version = try int_column(row, "version")
-  name = try text_column(row, "name")
-  checksum = try text_column(row, "checksum")
+  version = try history_value(Db.int(row, "version"), "version", "an integer")
+  name = try history_value(Db.text(row, "name"), "name", "text")
+  checksum = try history_value(Db.text(row, "checksum"), "checksum", "text")
   ok(Row(version: version, name: name, checksum: checksum))
 end
 
-def int_column(row: Db.Row, key: String) -> Result[Int]
-  case row.get(key, Db.Value.Null)
-    Db.Value.Int(n) -> ok(n)
-    _ -> error("migrate error: the history table has a #{key} that is not an integer")
-  end
-end
-
-def text_column(row: Db.Row, key: String) -> Result[String]
-  case row.get(key, Db.Value.Null)
-    Db.Value.Text(text) -> ok(text)
-    _ -> error("migrate error: the history table has a #{key} that is not text")
+def history_value[T](value: Result[T], key: String, expected: String) -> Result[T]
+  case value
+    ok(x) -> ok(x)
+    error(_) -> error("migrate error: the history table has a #{key} that is not #{expected}")
   end
 end
 

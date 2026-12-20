@@ -39,6 +39,54 @@ CONNECTION_DEFAULT = -1
 ## the url, but not one that the server sets for the session when the url has none.
 NO_TIMEOUT = 0
 
+## Read a named column. The optional forms give none for NULL. Missing columns and wrong types always fail.
+def int(row: V.Row, key: String) -> Result[Int]
+  case try column(row, key)
+    V.Value.Int(x) -> ok(x)
+    _ -> error("db error: #{key}: expected Int")
+  end
+end
+
+def optional_int(row: V.Row, key: String) -> Result[Optional[Int]] = nullable(row, key, &int)
+
+def float(row: V.Row, key: String) -> Result[Float]
+  case try column(row, key)
+    V.Value.Float(x) -> ok(x)
+    V.Value.Int(i) if V.exact?(i) -> ok(i.to_f)
+    _ -> error("db error: #{key}: expected Float")
+  end
+end
+
+def optional_float(row: V.Row, key: String) -> Result[Optional[Float]] = nullable(row, key, &float)
+
+def text(row: V.Row, key: String) -> Result[String]
+  case try column(row, key)
+    V.Value.Text(x) -> ok(x)
+    _ -> error("db error: #{key}: expected Text")
+  end
+end
+
+def optional_text(row: V.Row, key: String) -> Result[Optional[String]] = nullable(row, key, &text)
+
+def bool(row: V.Row, key: String) -> Result[Bool]
+  case try column(row, key)
+    V.Value.Bool(x) -> ok(x)
+    V.Value.Int(i) if V.boolean?(i) -> ok(i == 1)
+    _ -> error("db error: #{key}: expected Bool")
+  end
+end
+
+def optional_bool(row: V.Row, key: String) -> Result[Optional[Bool]] = nullable(row, key, &bool)
+
+def blob(row: V.Row, key: String) -> Result[Bytes]
+  case try column(row, key)
+    V.Value.Blob(x) -> ok(x)
+    _ -> error("db error: #{key}: expected Blob")
+  end
+end
+
+def optional_blob(row: V.Row, key: String) -> Result[Optional[Bytes]] = nullable(row, key, &blob)
+
 ## Opens the database a url names with the driver of `drivers` that takes its scheme: `sqlite:PATH`
 ## (`sqlite::memory:` for a private in-memory database; the SQLite parameters follow a `?`, as in
 ## `sqlite:app.db?journal_mode=delete`) with `Sqlite.driver()`, `postgres://` and `postgresql://` urls with
@@ -127,6 +175,41 @@ end
 ## drivers, MySQL).
 def statement_cache(conn: C.Connection) -> Optional[C.CacheStats] = conn.statement_cache.call()
 
+## PostgreSQL gives the constraint name, MySQL the key (possibly table-qualified) or foreign key.
+## MySQL identifiers containing a backtick are unsupported.
+## SQLite gives table.column names or an expression index, not the declared UNIQUE constraint name.
+## Read the PostgreSQL error kind and details only through this function.
+def constraint(e: Error) -> Optional[String]
+  return e.details.get("constraint") if e.kind == "db.constraint"
+
+  message = e.message
+  unique = "sqlite error 19: UNIQUE constraint failed: "
+  for prefix in [unique, "sqlite error 19: NOT NULL constraint failed: "]
+    if message.start_with?(prefix)
+      name = message.slice(prefix.length, message.length - prefix.length)
+      if prefix == unique and name.start_with?("index '") and name.end_with?("'") and name.length > 8
+        return some(name.slice(7, name.length - 8))
+      end
+
+      return some(name) if not name.empty?
+    end
+  end
+
+  if message.start_with?("mysql error 1062: Duplicate entry ")
+    parts = message.split("' for key '")
+    key = parts[parts.length - 1]
+    return some(key.slice(0, key.length - 1)) if parts.length > 1 and key.length > 1 and key.end_with?("'")
+  elsif message.start_with?("mysql error 1451: ") or message.start_with?("mysql error 1452: ")
+    parts = message.split("CONSTRAINT `")
+    if parts.length > 1
+      names = parts[1].split("` FOREIGN KEY")
+      return some(names[0]) if names.length > 1 and not names[0].empty?
+    end
+  end
+
+  none
+end
+
 private
 
 MAX_SCHEME = 16
@@ -168,7 +251,13 @@ def abandon[R](conn: C.Connection, failure: Error) -> Result[R]
   rolled = execute(conn, "ROLLBACK", [])
   case rolled
     ok(_) -> error(failure)
-    error(rollback) -> error(failure.with(message: "#{failure.message}; rollback failed: #{rollback.message}"))
+    error(rollback) ->
+      combined = failure.with(message: "#{failure.message}; rollback failed: #{rollback.message}")
+      case constraint(failure)
+        some(name) if failure.kind == "error" ->
+          error(combined.with(kind: "db.constraint", details: failure.details.put("constraint", name)))
+        _ -> error(combined)
+      end
   end
 end
 
@@ -205,4 +294,17 @@ end
 def scheme_byte?(byte: Int) -> Bool
   letter = (byte >= 97 and byte <= 122) or (byte >= 65 and byte <= 90)
   letter or (byte >= 48 and byte <= 57) or byte == 43 or byte == 45 or byte == 46
+end
+
+def nullable[T](row: V.Row, key: String, read: Fn[V.Row, String, Result[T]]) -> Result[Optional[T]]
+  return ok(none) if row.key?(key) and row[key] == V.Value.Null
+
+  ok(some(try read.call(row, key)))
+end
+
+def column(row: V.Row, key: String) -> Result[V.Value]
+  return error("db error: #{key}: missing column") if not row.key?(key)
+  return error("db error: #{key}: NULL") if row[key] == V.Value.Null
+
+  ok(row[key])
 end

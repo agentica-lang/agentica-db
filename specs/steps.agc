@@ -293,6 +293,7 @@ def main() -> Void
       send(ctx, Request.OrmPartialQuery(OrmPartialQuery(sql: args[0])))
     end,
     text_step("I read the names with {string}") do |text| Request.OrmQueryAs(OrmQueryAs(sql: text)) end,
+    text_step("I read blobs with {string}") do |text| Request.OrmBlob(OrmDecode(sql: text)) end,
     text_step("I decode people with {string}") do |text| Request.OrmDecode(OrmDecode(sql: text)) end,
     text_step("I decode tagged people with {string}") do |text|
       Request.OrmDecodeTagged(OrmDecodeTagged(sql: text))
@@ -352,6 +353,9 @@ def main() -> Void
     plain_step("it fails with a timeout", Request.Expect(Expectation.ExpectTimeout(ExpectTimeout()))),
     text_step("it fails with {string}") do |text|
       Request.Expect(Expectation.ExpectPrefix(ExpectPrefix(text: text)))
+    end,
+    text_step("the violated constraint is {string}") do |text|
+      Request.Expect(Expectation.ExpectConstraint(ExpectExact(text: text)))
     end,
     text_step("the failure is a {string} error") do |text|
       Request.Expect(Expectation.ExpectKind(ExpectKind(kind: text)))

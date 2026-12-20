@@ -78,4 +78,6 @@ A text that no rule knows, such as a `db error: ...`, is `Database`. A failure t
 
 The databases are recognized by their codes: SQLite error 19 with `UNIQUE` or `FOREIGN KEY` in its message, PostgreSQL `23505` and `23503`, and MySQL `1062`, `1451` and `1452`. A not null or a check violation is not a `Conflict`.
 
+For a `Conflict`, pass the original error to [`Db.constraint(e)`](/basics/queries/#identify-a-violated-constraint) to find which key or columns the database reported.
+
 The full list of changes is in the [changelog](https://github.com/agentica-lang/agentica-db/blob/main/CHANGELOG.md).

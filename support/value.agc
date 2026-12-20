@@ -13,3 +13,11 @@ end
 ## One result row: column name to value, in column order. The adapters refuse a result with a repeated column
 ## name, so each name appears once.
 type Row = Map[String, Value]
+
+def boolean?(n: Int) -> Bool = n == 0 or n == 1
+
+def exact?(n: Int) -> Bool = n >= 0 - MAX_EXACT and n <= MAX_EXACT
+
+private
+
+MAX_EXACT = 9007199254740992

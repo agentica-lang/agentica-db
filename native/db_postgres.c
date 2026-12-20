@@ -68,6 +68,7 @@ enum {
   PGRES_COPY_BOTH = 8,
   PQTRANS_IDLE = 0,
   PQTRANS_UNKNOWN = 4,
+  PG_DIAG_CONSTRAINT_NAME = 'n',
   PG_DIAG_SQLSTATE = 'C',
   PG_DIAG_MESSAGE_PRIMARY = 'M',
   PG_DIAG_SOURCE_FUNCTION = 'R',
@@ -363,6 +364,7 @@ typedef struct {
   char name[32];
   PGresult *res;
   char failure[1024];
+  char *constraint;
   int row;
 } query;
 
@@ -375,6 +377,7 @@ static void clear_params(params *p) {
 /* Frees what the query holds. A PGresult is memory of its own: its PQclear never touches the connection. */
 static void query_reset(query *q) {
   if (q->res) pq.clear(q->res);
+  free(q->constraint);
   free(q->sql);
   free(q->text);
   clear_params(&q->bound);
@@ -600,6 +603,12 @@ static void fail_conn(query *cur, conn *c) {
   if (!cur->failure[0]) fail_with(cur->failure, sizeof cur->failure, pq.error_message(c->pg));
 }
 
+static void clear_failure(query *cur) {
+  free(cur->constraint);
+  cur->constraint = NULL;
+  cur->failure[0] = '\0';
+}
+
 /* The failure of a result as the FFI adapter words it: the SQLSTATE and the primary message of the server, or the
    message of libpq for one that has no SQLSTATE (a lost connection). */
 static void fail_result(query *cur, conn *c, const PGresult *res) {
@@ -609,6 +618,12 @@ static void fail_result(query *cur, conn *c, const PGresult *res) {
   if (!code || !code[0]) {
     fail_conn(cur, c);
     return;
+  }
+  const char *name = pq.result_error_field(res, PG_DIAG_CONSTRAINT_NAME);
+  if (name && *name) {
+    size_t size = strlen(name) + 1;
+    cur->constraint = malloc(size);
+    if (cur->constraint) memcpy(cur->constraint, name, size);
   }
   /* 0A000 is "feature not supported" too: only the one of the plan cache is about the statement's result type. */
   const char *routine = pq.result_error_field(res, PG_DIAG_SOURCE_FUNCTION);
@@ -1040,7 +1055,8 @@ static an_term rows_step(an_env *env, conn *c, query *cur, int64_t max_rows, int
 }
 
 static an_term failed_step(an_env *env, conn *c, query *cur) {
-  an_term failed = make_step(env, c, S_FAILED, cur->failure, no_rows(env), 0, "");
+  const char *name = cur->constraint ? cur->constraint : "";
+  an_term failed = make_step(env, c, S_FAILED, cur->failure, no_rows(env), 0, name);
   end_query(cur);
   return failed;
 }
@@ -1107,13 +1123,13 @@ static an_term advance(an_env *env, conn *c, query *cur, int64_t max_rows, int64
       /* The failures of the query drained belong to the task that sent it; this one starts clean. A statement that
          it prepared and never cached goes at a CHORE; one whose PREPARE failed left none, and a DEALLOCATE of it
          would fail the CHORE. */
-      cur->failure[0] = '\0';
+      clear_failure(cur);
       if (c->preparing[0] && c->prepare_ok) drop_name(c, c->preparing);
       c->preparing[0] = '\0';
       cur->phase = cur->drain_only ? P_DONE : P_CHORE;
       if (cur->drain_only) return step_state(env, c, S_DONE);
     } else if (cur->phase == P_CHORE_WAIT) {
-      cur->failure[0] = '\0';
+      clear_failure(cur);
       cur->phase = P_SEND;
     } else if (cur->phase == P_PREPARE) {
       c->preparing[0] = '\0';
@@ -1135,7 +1151,7 @@ static an_term advance(an_env *env, conn *c, query *cur, int64_t max_rows, int64
           cur->retried = true;
           cur->hit = false;
           cur->replan = false;
-          cur->failure[0] = '\0';
+          clear_failure(cur);
           cur->phase = P_SEND;
           continue;
         }
