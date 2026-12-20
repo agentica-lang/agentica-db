@@ -2,7 +2,9 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.16.1] - 2026-12-20
+
+Needs Agentica 0.40.0 or later (`agentica = "0.40.0"` in `agentica.toml`); CI runs it on Agentica 0.46.0.
 
 ### Added
 
