@@ -415,9 +415,11 @@ def act_expecting(state: State, expectation: Expectation) -> Handled
       expect(state, judge_failure(state.last, "never showing", wanted) do |message| not message.include?(wanted) end)
     Expectation.ExpectConstraint(a) ->
       actual = state.constraint.unwrap_or("")
-      return expect(state, "") if a.text.split(" or ").any? do |name| actual == name end
+      verdict = judge_failure(state.last, "with constraint", a.text) do |_message|
+        a.text.split(" or ").any? do |name| actual == name end
+      end
 
-      expect(state, "expected constraint #{a.text}, got #{actual}")
+      expect(state, verdict)
     Expectation.ExpectKind(a) -> expect(state, judge_kind(state.last, Cells.expand(a.kind)))
   end
 end
@@ -1439,14 +1441,14 @@ def transaction(state: State, req: Protocol.Transaction) -> State
     if req.gives
       counted = Db.transaction(conn) do |tx| run_body(tx, rows, req) end
       case counted
-        error(e) -> return failed(state, described(e, req))
+        error(e) -> return failed(state, described(e, req)).with(constraint: Db.constraint(e))
         ok(count) -> return recorded(state, Outcome.Counted(count))
       end
     end
 
     done = Db.transaction(conn) do |tx| run_void(tx, rows, req) end
     case done
-      error(e) -> return failed(state, described(e, req))
+      error(e) -> return failed(state, described(e, req)).with(constraint: Db.constraint(e))
       ok(_) -> return recorded(state, Outcome.Done)
     end
   end

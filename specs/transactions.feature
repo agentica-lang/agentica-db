@@ -85,15 +85,16 @@ Feature: Transactions
       | insert into users (name) values ('other') |
       | insert into users (name) values ('dup')   |
     Then it fails with "<prefix>"
+    And the violated constraint is "<name>"
     And the query "select name from users" returns:
       | name     |
       | Text dup |
 
     Examples:
-      | adapter  | prefix                                                               |
-      | sqlite   | sqlite error 19: UNIQUE constraint failed                            |
-      | postgres | postgres error 23505: duplicate key value violates unique constraint |
-      | mysql    | mysql error 1062: Duplicate entry 'dup' for key                      |
+      | adapter  | prefix                                                               | name               |
+      | sqlite   | sqlite error 19: UNIQUE constraint failed                            | users.name         |
+      | postgres | postgres error 23505: duplicate key value violates unique constraint | users_name_key     |
+      | mysql    | mysql error 1062: Duplicate entry 'dup' for key                      | name or users.name |
 
   Scenario Outline: Transactions do not nest, and a new one works after the refusal on <adapter>
     Given a "<adapter>" database

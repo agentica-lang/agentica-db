@@ -8,6 +8,19 @@ private
 
 def main() -> Void
   Test.run([
+    Test.test("rollback text in a duplicate value cannot hide the key") do
+      message = "mysql error 1062: Duplicate entry '; rollback failed: x' for key 'users.email'"
+      return Test.eq(constraint_of(message), some("users.email"))
+    end,
+    Test.test("rollback text in a duplicate value cannot substitute another key") do
+      value = "x' for key 'other_key'; rollback failed: "
+      message = "mysql error 1062: Duplicate entry '#{value}' for key 'users.email'"
+      return Test.eq(constraint_of(message), some("users.email"))
+    end,
+    Test.test("SQLite NOT NULL always reports the column even when it resembles an index") do
+      message = "sqlite error 19: NOT NULL constraint failed: index 'x.y'"
+      return Test.eq(constraint_of(message), some("index 'x.y'"))
+    end,
     Test.test("a PostgreSQL diagnostic keeps the name separate from the server message") do
       message = "postgres error 23505: clé dupliquée"
       result: Result[Void] = PostgresStatement.failure(message, "a.b")

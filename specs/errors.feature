@@ -80,3 +80,16 @@ Feature: Errors
     And I execute "insert into people values ('Ana')"
     When I execute "insert into people values ('ana')"
     Then the violated constraint is "folded"
+
+  Scenario Outline: A foreign key violation names the constraint on <adapter>
+    Given a "<adapter>" database
+    And I execute "create table agentica_db_fk_tree (id integer primary key, parent integer, constraint tree_parent foreign key (parent) references agentica_db_fk_tree(id))"
+    When I execute "insert into agentica_db_fk_tree values (1, 2)"
+    Then the violated constraint is "tree_parent"
+    When I execute "drop table agentica_db_fk_tree"
+    Then it succeeds
+
+    Examples:
+      | adapter  |
+      | postgres |
+      | mysql    |

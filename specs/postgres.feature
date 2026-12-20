@@ -243,3 +243,9 @@ Feature: PostgreSQL
     Then the query "show statement_timeout" returns:
       | statement_timeout |
       | Text 7s           |
+
+  Scenario: A raised exception can name a constraint without violating it on postgres
+    Given a "postgres" database
+    When I execute "do $$ begin raise exception 'blocked' using errcode = 'P0001', constraint = 'audit_rule'; end $$"
+    Then it fails with "postgres error P0001: blocked"
+    And the violated constraint is ""

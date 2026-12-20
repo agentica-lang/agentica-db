@@ -176,16 +176,18 @@ end
 def statement_cache(conn: C.Connection) -> Optional[C.CacheStats] = conn.statement_cache.call()
 
 ## PostgreSQL gives the constraint name, MySQL the key (possibly table-qualified) or foreign key.
+## MySQL identifiers containing a backtick are unsupported.
 ## SQLite gives table.column names or an expression index, not the declared UNIQUE constraint name.
 ## Read the PostgreSQL error kind and details only through this function.
 def constraint(e: Error) -> Optional[String]
   return e.details.get("constraint") if e.kind == "db.constraint"
 
-  message = e.message.split("; rollback failed: ")[0]
-  for prefix in ["sqlite error 19: UNIQUE constraint failed: ", "sqlite error 19: NOT NULL constraint failed: "]
+  message = e.message
+  unique = "sqlite error 19: UNIQUE constraint failed: "
+  for prefix in [unique, "sqlite error 19: NOT NULL constraint failed: "]
     if message.start_with?(prefix)
       name = message.slice(prefix.length, message.length - prefix.length)
-      if name.start_with?("index '") and name.end_with?("'") and name.length > 8
+      if prefix == unique and name.start_with?("index '") and name.end_with?("'") and name.length > 8
         return some(name.slice(7, name.length - 8))
       end
 
@@ -201,7 +203,7 @@ def constraint(e: Error) -> Optional[String]
     parts = message.split("CONSTRAINT `")
     if parts.length > 1
       names = parts[1].split("` FOREIGN KEY")
-      return some(names[0].replace("``", "`")) if names.length > 1 and not names[0].empty?
+      return some(names[0]) if names.length > 1 and not names[0].empty?
     end
   end
 
@@ -249,7 +251,13 @@ def abandon[R](conn: C.Connection, failure: Error) -> Result[R]
   rolled = execute(conn, "ROLLBACK", [])
   case rolled
     ok(_) -> error(failure)
-    error(rollback) -> error(failure.with(message: "#{failure.message}; rollback failed: #{rollback.message}"))
+    error(rollback) ->
+      combined = failure.with(message: "#{failure.message}; rollback failed: #{rollback.message}")
+      case constraint(failure)
+        some(name) if failure.kind == "error" ->
+          error(combined.with(kind: "db.constraint", details: failure.details.put("constraint", name)))
+        _ -> error(combined)
+      end
   end
 end
 
