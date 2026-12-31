@@ -2,6 +2,21 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- The native PostgreSQL driver reported a statement as failed (`server closed the connection unexpectedly`) when the server ended the connection right after the whole answer had come, a confirmed `COMMIT` included. It now gives the answer, and the reason that the server sent before it ended a connection (`57P01`).
+- A statement of the native PostgreSQL driver whose task was cancelled while the statement was still being sent ran to its end, and the next one waited for it. The driver now sends the rest before the cancel request, unless a lock on the server holds it up, and asks again while the statement runs.
+- Closing a PostgreSQL connection of the native driver while another task queried it could stop that task (`RUNTIME-NATIVE-CLOSED`) or make it wait on the socket of another connection. The query now ends with `postgres error: the connection is closed`.
+- On the FFI driver of PostgreSQL, a statement after a cancelled one, or of another task, ran on the connection while the libpq call of the first still did, which broke the protocol. It now waits for that call to end.
+- A task cancelled in a PostgreSQL call with its own `timeout_ms` left that limit on the connection. The next statement now puts the limit of the connection back.
+- The cancel request of the native PostgreSQL driver with libpq 17 or later gave up after 5 seconds only when the server had accepted its connection. On Linux and macOS it now does when the server does not answer at all, too.
+- PostgreSQL parameters of more than 1 GB in all are now an error (`postgres error: the parameters take more than 1 GB`). The server ended the connection, and a libpq without the fix of CVE-2025-12818 could write out of bounds.
+- When libpq ran out of memory in the middle of a query, a connection of the native PostgreSQL driver that was still up answered every later statement with `another command is already in progress`. The next statement now reads the rest of that query first.
+- The native PostgreSQL driver frees the notifications that come to a connection after a `LISTEN`; the memory of the process grew with them.
+- A task cancelled in a query of the FFI driver of PostgreSQL could end the whole program with a segmentation fault: the parameters were freed while libpq still read them.
+
 ## [0.16.1] - 2026-12-20
 
 Needs Agentica 0.40.0 or later (`agentica = "0.40.0"` in `agentica.toml`); CI runs it on Agentica 0.46.0.

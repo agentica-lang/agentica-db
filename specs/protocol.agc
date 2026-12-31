@@ -179,13 +179,17 @@ struct QueryJsonList
   items: Int
 end
 
-## Runs `sql` in a task that is cancelled after `cancel_after_ms`. With a `query`, its rows follow, unless they took
-## `limit_ms` or more.
+## Runs `sql` in a task that is cancelled after `cancel_after_ms`, with a text of `size` characters as its parameter
+## when that is not 0, and with its own `timeout_ms` when that is not -1. A `beside` runs on another connection from
+## before the task to after it. With a `query`, its rows follow, unless they took `limit_ms` or more.
 struct CancelTask
   sql: String
   cancel_after_ms: Int
   query: String = ""
   limit_ms: Int = 0
+  size: Int = 0
+  timeout_ms: Int = -1
+  beside: String = ""
 end
 
 struct QueryEach
@@ -203,6 +207,31 @@ struct CloseBesideQueries
   first: String
   second: String
   close_after_ms: Int
+end
+
+## Queries `sql` with one text of `size` characters for each of its placeholders.
+struct QueryAllBig
+  sql: String
+  size: Int
+end
+
+## Cancels a query with a parameter of `size` characters `times` times, each on a connection of its own and a little
+## later.
+struct CancelBigQueries
+  times: Int
+  size: Int
+end
+
+## Closes a new connection `times` times, each under four tasks that query it.
+struct CloseUnderQueries
+  times: Int
+end
+
+## Executes `first` and `second` through a proxy that closes the connection once it has passed on the answer to
+## `second`.
+struct ExecuteThenCut
+  first: String
+  second: String
 end
 
 struct StatementCache
@@ -512,6 +541,10 @@ enum Request
   QueryEach(QueryEach)
   CacheBesideBig(CacheBesideBig)
   CloseBesideQueries(CloseBesideQueries)
+  QueryAllBig(QueryAllBig)
+  CancelBigQueries(CancelBigQueries)
+  CloseUnderQueries(CloseUnderQueries)
+  ExecuteThenCut(ExecuteThenCut)
   StatementCache(StatementCache)
   MysqlFlavor(MysqlFlavor)
   DriverNamed(DriverNamed)

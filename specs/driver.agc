@@ -86,6 +86,12 @@ WRITER_WAITS_MS = 150
 CACHE_READS = 200
 # `close_beside_queries`: the time the first statement needs to start, so that the second waits for it.
 QUEUE_START_MS = 20
+# The time a statement on another connection needs to connect and take its lock.
+BESIDE_START_MS = 500
+PROXY_BYTES = 65_536
+CLOSE_TASKS = 4
+CANCEL_STEP_MS = 3
+CLOSE_AFTER_MS = 3
 # The time a holder needs to take the connection of the pool before the step asks for one too.
 HOLD_START_MS = 150
 HOLDER_WAIT_MS = 5_000
@@ -196,6 +202,15 @@ end
 struct Job
   conn: Db.Connection
   sql: String
+  params: List[Db.Value] = []
+  timeout_ms: Int = -1
+end
+
+# A proxy of the server at `target`; `last` has a key once the next answer is the last one.
+struct Proxy
+  listener: TCP.Listener
+  target: String
+  last: ATS[String, Bool]
 end
 
 # A connection that a task opens and leaves open: the server shows its session by its id.
@@ -382,6 +397,10 @@ def act(state: State, req: Request) -> Handled
     Request.QueryEach(a) -> reply_ok(query_each(state, a))
     Request.CacheBesideBig(a) -> reply_ok(cache_beside_big(state, a))
     Request.CloseBesideQueries(a) -> reply_ok(close_beside_queries(state, a))
+    Request.QueryAllBig(a) -> reply_ok(query_all_big(state, a))
+    Request.CancelBigQueries(a) -> reply_ok(cancel_big_queries(state, a))
+    Request.CloseUnderQueries(a) -> reply_ok(close_under_queries(state, a.times))
+    Request.ExecuteThenCut(a) -> reply_ok(execute_then_cut(state, a))
     Request.QueryInNewTask(a) -> reply_ok(query_in_new_task(state, a.sql))
     Request.RoundTrips(a) -> round_trips(state, a.rows)
     Request.FloatOracle(a) -> float_oracle(state, a.literal)
@@ -1790,7 +1809,7 @@ def fresh_execute(job: Fresh) -> Result[Int]
 end
 
 # A runtime error in the task ends only the task, and its await gives it as an error.
-def run_job(job: Job) -> Result[Int] = Db.execute(job.conn, job.sql, [])
+def run_job(job: Job) -> Result[Int] = Db.execute(job.conn, job.sql, job.params, job.timeout_ms)
 
 def execute_in_task(state: State, sql: String) -> State
   with_conn(state) do |conn|
@@ -2047,7 +2066,18 @@ end
 # its rows, unless it took `req.limit_ms` ms or more: the cancelled statement must not hold it up.
 def cancel_task(state: State, req: Protocol.CancelTask) -> State
   with_conn(state) do |conn|
-    task = Task.spawn(&run_job, Job(conn: conn, sql: Cells.expand(req.sql)))
+    params: List[Db.Value] = []
+    if req.size > 0
+      params = [Db.Value.Text("x" * req.size)]
+    end
+
+    if not req.beside.empty?
+      _ = Task.spawn(&fresh_query, Fresh(url: expand(state, "[URL]"), sql: Cells.expand(req.beside)))
+      Task.sleep(BESIDE_START_MS)
+    end
+
+    job = Job(conn: conn, sql: Cells.expand(req.sql), params: params, timeout_ms: req.timeout_ms)
+    task = Task.spawn(&run_job, job)
     Task.sleep(req.cancel_after_ms)
     Task.cancel(task)
     return recorded(state, Outcome.Done) if req.query.empty?
@@ -2115,6 +2145,116 @@ def close_beside_queries(state: State, req: Protocol.CloseBesideQueries) -> Stat
       ok(count) -> return recorded(state, Outcome.Counted(count))
     end
   end
+end
+
+# The parameters are one text, so many big ones take the memory of one here.
+def query_all_big(state: State, req: Protocol.QueryAllBig) -> State
+  with_conn(state) do |conn|
+    count = req.sql.split("?").size - 1
+    return recorded_rows(state, Db.query(conn, req.sql, List.repeat(Db.Value.Text("x" * req.size), count)))
+  end
+end
+
+# The library may still read the parameters of a query when its task is cancelled: the program must live on.
+def cancel_big_queries(state: State, req: Protocol.CancelBigQueries) -> State
+  params = [Db.Value.Text("x" * req.size)]
+  for n in 1..req.times
+    case Db.open(expand(state, "[URL]"), drivers())
+      error(message) -> return failed(state, message.message)
+      ok(conn) ->
+        task = Task.spawn(&run_job, Job(conn: conn, sql: "select length(?::text)", params: params))
+        Task.sleep(n * CANCEL_STEP_MS)
+        Task.cancel(task)
+        _ = Task.await(task)
+        Db.close(conn)
+    end
+  end
+
+  recorded(state, Outcome.Done)
+end
+
+# Closes connections under tasks that query them: the outcome fails unless each task ended with the error of a closed
+# connection.
+def close_under_queries(state: State, times: Int) -> State
+  for _ in 1..times
+    case Db.open(expand(state, "[URL]"), drivers())
+      error(message) -> return failed(state, message.message)
+      ok(conn) ->
+        tasks = List.repeat(conn, CLOSE_TASKS).map do |shared| Task.spawn(&query_until_closed, shared) end
+        Task.sleep(CLOSE_AFTER_MS)
+        Db.close(conn)
+        for task in tasks
+          case Task.await(task)
+            ok(_) -> return failed(state, "a query loop ended without an error")
+            error(e) if e.message == "postgres error: the connection is closed" -> next
+            error(e) -> return failed(state, e.message)
+          end
+        end
+    end
+  end
+
+  recorded(state, Outcome.Done)
+end
+
+def query_until_closed(conn: Db.Connection) -> Result[Int]
+  while true
+    _ = try Db.query(conn, "select 1 as v", [])
+  end
+
+  ok(0)
+end
+
+# Executes `req.first` and `req.second` on a connection through a proxy of the server, which closes both sides as soon
+# as it has passed on the answer to the second: the outcome of the second.
+def execute_then_cut(state: State, req: Protocol.ExecuteThenCut) -> State
+  case cut_after(state, req)
+    error(message) -> failed(state, message.message)
+    ok(count) -> recorded(state, Outcome.Counted(count))
+  end
+end
+
+def cut_after(state: State, req: Protocol.ExecuteThenCut) -> Result[Int]
+  target = expand(state, "[ADDRESS]")
+  listener = try TCP.listen("127.0.0.1", 0)
+  last: ATS[String, Bool] = ATS.new()
+  proxy = Task.spawn(&pass_on, Proxy(listener: listener, target: target, last: last))
+  direct = expand(state, "[URL]")
+  url = direct.replace("@#{target}", "@127.0.0.1:#{TCP.local_port(listener)}")
+  return error("the url does not lead to the proxy") if url == direct
+
+  conn = try Db.open(url, drivers())
+  _ = try Db.execute(conn, req.first, [])
+  ATS.put(last, "next", true)
+  found = Db.execute(conn, req.second, [])
+  Db.close(conn)
+  Task.cancel(proxy)
+  TCP.close_listener(listener)
+  found
+end
+
+def pass_on(proxy: Proxy) -> Result[Int]
+  client = try TCP.accept(proxy.listener, IO_TIMEOUT_MS)
+  parts = proxy.target.split(":")
+  server = try TCP.connect(parts[0], try parts[1].to_i, IO_TIMEOUT_MS)
+  requests = Task.spawn do copy_bytes(client, server) end
+  while true
+    answer = try TCP.recv_bytes(server, PROXY_BYTES, IO_TIMEOUT_MS)
+    try TCP.send_bytes(client, answer, IO_TIMEOUT_MS)
+    break if answer.empty? or ATS.has_key?(proxy.last, "next")
+  end
+
+  TCP.close(client)
+  TCP.close(server)
+  Task.cancel(requests)
+  ok(0)
+end
+
+def copy_bytes(from: TCP.Socket, to: TCP.Socket) -> Result[Int]
+  while true
+    try TCP.send_bytes(to, try TCP.recv_bytes(from, PROXY_BYTES, IO_TIMEOUT_MS), IO_TIMEOUT_MS)
+  end
+
+  ok(0)
 end
 
 def fresh_query(job: Fresh) -> Result[List[Db.Row]]

@@ -9,8 +9,9 @@
  * can and reads what has come, and when it would wait it gives the socket back (`Step.state` READ or WRITE). The
  * adapter (postgres/native.agc) waits for it with Native.wait_readable or wait_writable, which parks only its task,
  * and calls `resume` again. The query of a connection goes through phases:
- *   - DRAIN: the results of a query that a cancelled task left on the connection, read and dropped, after one cancel
- *     request (CANCEL, the one compute call of the path, since PQcancel connects to the server);
+ *   - DRAIN: the rest of a query that a cancelled task left on the connection is sent, and its results are read and
+ *     dropped, after a cancel request (CANCEL, the one compute call of the path, since PQcancel connects to the
+ *     server), which is made again while the query still runs;
  *   - CHORE: the DEALLOCATE of the statements that the cache let go, in one round trip, when enough are waiting and no
  *     transaction is open;
  *   - PREPARE: a statement that the cache does not hold yet is prepared under a name of its own (`agentica_N`);
@@ -37,12 +38,16 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include <dlfcn.h>
+#include <poll.h>
 #include <pthread.h>
+#include <sys/socket.h>
 #endif
 
+#include <errno.h>
 #include <inttypes.h>
 #include <limits.h>
 #include <math.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -54,6 +59,7 @@
 typedef struct pg_conn PGconn;
 typedef struct pg_result PGresult;
 typedef struct pg_cancel PGcancel;
+typedef struct pgNotify PGnotify;
 typedef struct pg_cancel_conn PGcancelConn;
 typedef unsigned int Oid;
 
@@ -74,6 +80,8 @@ enum {
   PG_DIAG_SOURCE_FUNCTION = 'R',
   PGRES_POLLING_FAILED = 0,
   PGRES_POLLING_OK = 3,
+  PGRES_POLLING_READING = 1,
+  PGRES_POLLING_WRITING = 2,
 };
 
 /* The type oids of pg_type.h that have a Value variant; every other type comes back as text. */
@@ -119,6 +127,7 @@ typedef struct {
   int (*getisnull)(const PGresult *, int, int);
   unsigned char *(*unescape_bytea)(const unsigned char *, size_t *);
   void (*freemem)(void *);
+  PGnotify *(*notifies)(PGconn *);
   int (*put_copy_end)(PGconn *, const char *);
   int (*get_copy_data)(PGconn *, char **, int);
   PGcancel *(*get_cancel)(PGconn *);
@@ -133,6 +142,7 @@ typedef struct {
   PGcancelConn *(*create)(PGconn *);
   int (*start)(PGcancelConn *);
   int (*poll)(PGcancelConn *);
+  int (*socket)(const PGcancelConn *);
   void (*finish)(PGcancelConn *);
 } pq_cancel_api;
 
@@ -173,6 +183,7 @@ static const struct {
   SYM("PQgetisnull", getisnull),
   SYM("PQunescapeBytea", unescape_bytea),
   SYM("PQfreemem", freemem),
+  SYM("PQnotifies", notifies),
   SYM("PQputCopyEnd", put_copy_end),
   SYM("PQgetCopyData", get_copy_data),
   SYM("PQgetCancel", get_cancel),
@@ -299,13 +310,14 @@ static bool load_symbols(void) {
     /* POSIX and Windows give a function's address as an object pointer; every field is a function pointer. */
     memcpy((char *)&pq + SYMBOLS[i].offset, &p, sizeof p);
   }
-  /* All four or none: a library without them sends the cancel with PQcancel. */
+  /* All five or none: a library without them sends the cancel with PQcancel. */
   void *create = symbol("PQcancelCreate"), *start = symbol("PQcancelStart"), *poll = symbol("PQcancelPoll"),
-       *finish = symbol("PQcancelFinish");
-  if (create && start && poll && finish) {
+       *socket = symbol("PQcancelSocket"), *finish = symbol("PQcancelFinish");
+  if (create && start && poll && socket && finish) {
     memcpy(&pq_cancel.create, &create, sizeof create);
     memcpy(&pq_cancel.start, &start, sizeof start);
     memcpy(&pq_cancel.poll, &poll, sizeof poll);
+    memcpy(&pq_cancel.socket, &socket, sizeof socket);
     memcpy(&pq_cancel.finish, &finish, sizeof finish);
   }
   return true;
@@ -350,10 +362,12 @@ typedef struct {
 /* The query that runs on a connection, from `start` to its last rows. `slot` is its cache entry (-1: none, or not
    prepared yet), `hit` that it came from the cache (the one case a refusal of the server is tried again), `idle` that
    no transaction was open when it was sent, `replan` that the server refused it because its result type changed,
-   `forgot` that it drops every prepared statement of the session (DEALLOCATE ALL, DISCARD ALL). */
+   `forgot` that it drops every prepared statement of the session (DEALLOCATE ALL, DISCARD ALL). `cancels` counts the
+   cancel requests of its DRAIN, and `cancel_at` (now_ms) is when the next one is due. */
 typedef struct {
-  int phase;
-  bool keep, cache, flush, forgot, hit, retried, idle, cancelled, drain_only, dirty, big, prepared, replan;
+  int phase, cancels;
+  uint64_t cancel_at;
+  bool keep, cache, flush, forgot, hit, retried, idle, drain_only, dirty, big, prepared, replan;
   char *sql;
   size_t len;
   uint64_t hash;
@@ -395,6 +409,10 @@ typedef struct {
   dropped gone;
   uint64_t tick, serial, hits, misses, evictions;
   bool inflight, flushing;
+  /* Another task closes the connection, and no query goes on (fn_stop): `stopping` while it asks for the lock and
+     after, `stopped` (under the lock) once it had it. */
+  atomic_bool stopping;
+  bool stopped;
   int copy;
   /* The name of a statement whose PREPARE was sent and not read to its end, and whether its COMMAND_OK came (the
      server holds it): a drain lets it go. The result comes before the end of the PREPARE, so a task can be cancelled
@@ -662,6 +680,12 @@ static int float_text(double x, char *out, size_t size) {
   return n;
 }
 
+/* The most bytes that the parameters of a statement take: the server ends the connection at a message of 1 GB
+   (PQ_LARGE_MESSAGE_LIMIT), and some versions of libpq write out of bounds past it (CVE-2025-12818). The rest is for
+   the lengths of 65535 parameters and the other fields of the message. The FFI driver has the same limit
+   (postgres/statement.agc). */
+#define MAX_PARAMS_BYTES (0x3FFFFFFFu - 524288u)
+
 /* Puts PARAMS (a List[Value]) into the text format of the server: an Int, a Float, a Bool (`t`, `f`), a Text as it
    is, a Blob in the hex form of bytea (`\x00ff`). False with the failure in OUT, or with *OVER when they take more
    than LIMIT bytes. */
@@ -697,6 +721,10 @@ static bool bind_all(an_env *env, an_term list, size_t limit, params *p, bool *o
       return false;
     }
     total += need;
+  }
+  if (total > MAX_PARAMS_BYTES) {
+    snprintf(out, size, "postgres error: the parameters take more than 1 GB");
+    return false;
   }
   if (total > limit) {
     *over = true;
@@ -880,30 +908,36 @@ static int64_t changed_rows(PGresult *res) {
 
 /* ---- The phases. ---- */
 
+/* Milliseconds of a clock that only goes forward; a sleep of 1 ms takes about 15 ms on Windows, so turns of a loop
+   are no clock. */
+static uint64_t now_ms(void) {
+#if defined(_WIN32)
+  return (uint64_t)GetTickCount64();
+#else
+  struct timespec t;
+  if (clock_gettime(CLOCK_MONOTONIC, &t) != 0) return 0;
+  return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u;
+#endif
+}
+
 enum { PUMP_RESULT, PUMP_END, PUMP_READ, PUMP_WRITE, PUMP_LOST };
 
 /* Moves the query on without waiting: flushes what libpq has to send, reads what has come, leaves a COPY that a
    statement started, and gives the next result (*RES, PUMP_RESULT), the end of the query's results (PUMP_END), what
    to wait for (PUMP_READ, PUMP_WRITE), or a lost connection (PUMP_LOST, with the failure in CUR). PQgetResult is
-   called only when PQisBusy says that it will not wait. */
+   called only when PQisBusy says that it will not wait. The socket is read only when what has come before is not
+   enough, and a socket that fails is no failure while there is something to read from before: a server that ends the
+   connection after an answer (a COMMIT, or the reason of the end) has given that answer. */
 static int pump(conn *c, query *cur, PGresult **res) {
   *res = NULL;
+  bool fresh = false, broken = false;
   for (;;) {
     if (c->flushing) {
-      int sent = pq.flush(c->pg);
-      if (sent < 0) {
-        fail_conn(cur, c);
-        return PUMP_LOST;
-      }
-      if (sent > 0) {
-        /* The server may wait for this side to read before it reads more: take in what has come meanwhile. */
-        if (!pq.consume_input(c->pg)) {
-          fail_conn(cur, c);
-          return PUMP_LOST;
-        }
-        return PUMP_WRITE;
-      }
+      int left = pq.flush(c->pg);
+      /* The server may wait for this side to read before it reads more: take in what has come meanwhile. */
+      if (left > 0 && pq.consume_input(c->pg)) return PUMP_WRITE;
       c->flushing = false;
+      if (left != 0) fresh = broken = true;
     }
     if (c->copy == COPY_IN) {
       int ended = pq.put_copy_end(c->pg, "COPY is not supported");
@@ -916,23 +950,34 @@ static int pump(conn *c, query *cur, PGresult **res) {
       c->flushing = true;
       continue;
     }
-    if (!pq.consume_input(c->pg)) {
-      fail_conn(cur, c);
-      return PUMP_LOST;
-    }
+    bool waiting;
     if (c->copy == COPY_OUT) {
       char *data = NULL;
       int got = pq.get_copy_data(c->pg, &data, 1);
       if (data) pq.freemem(data);
       if (got > 0) continue;
-      if (got == 0) return PUMP_READ;
       if (got == -2) {
         fail_conn(cur, c);
         return PUMP_LOST;
       }
-      c->copy = COPY_NONE;
+      waiting = got == 0;
+      if (!waiting) {
+        c->copy = COPY_NONE;
+        continue;
+      }
+    } else {
+      waiting = pq.is_busy(c->pg);
     }
-    if (pq.is_busy(c->pg)) return pq.status(c->pg) == CONNECTION_BAD ? (fail_conn(cur, c), PUMP_LOST) : PUMP_READ;
+    if (waiting) {
+      if (broken || (fresh && pq.status(c->pg) == CONNECTION_BAD)) {
+        fail_conn(cur, c);
+        return PUMP_LOST;
+      }
+      if (fresh) return PUMP_READ;
+      broken = !pq.consume_input(c->pg);
+      fresh = true;
+      continue;
+    }
     PGresult *r = pq.get_result(c->pg);
     if (!r) return PUMP_END;
     int status = pq.result_status(r);
@@ -1061,8 +1106,29 @@ static an_term failed_step(an_env *env, conn *c, query *cur) {
   return failed;
 }
 
+/* Whether to ask the server now to stop the query of a cancelled task (a compute call), GOT being what the pump waits
+   for. A request that reaches the server before it has read the whole query may do nothing, so the first one waits
+   until all is sent, or for CANCEL_AGAIN_MS (a lock can keep the server from reading the rest), and it is made again
+   while the query runs, each time after twice as long (the adapter resumes at least once a second). */
+#define CANCEL_AGAIN_MS 500
+static bool cancel_due(query *cur, int got) {
+  if (cur->cancels == 0 && got == PUMP_READ) return true;
+  if (cur->cancel_at == 0) cur->cancel_at = now_ms() + CANCEL_AGAIN_MS;
+  return now_ms() >= cur->cancel_at;
+}
+
+static void cancel_made(query *cur) {
+  cur->cancel_at = now_ms() + ((uint64_t)CANCEL_AGAIN_MS << (cur->cancels < 6 ? cur->cancels : 6));
+  cur->cancels++;
+}
+
 /* Runs the phases of CUR until it must wait, has rows to give, or ends. */
 static an_term advance(an_env *env, conn *c, query *cur, int64_t max_rows, int64_t max_bytes) {
+  if (c->stopped) {
+    clear_failure(cur);
+    snprintf(cur->failure, sizeof cur->failure, "postgres error: the connection is closed");
+    return failed_step(env, c, cur);
+  }
   for (;;) {
     switch (cur->phase) {
     case P_START:
@@ -1088,12 +1154,13 @@ static an_term advance(an_env *env, conn *c, query *cur, int64_t max_rows, int64
     PGresult *r;
     int got = pump(c, cur, &r);
     if (got == PUMP_READ || got == PUMP_WRITE) {
-      if (cur->phase == P_DRAIN && !cur->cancelled) {
-        /* The query of a cancelled task still runs: ask the server to stop it, once (a compute call). */
-        cur->cancelled = true;
-        return step_state(env, c, S_CANCEL);
-      }
+      if (cur->phase == P_DRAIN && cancel_due(cur, got)) return step_state(env, c, S_CANCEL);
       return step_state(env, c, got == PUMP_READ ? S_READ : S_WRITE);
+    }
+    if (got == PUMP_LOST && pq.status(c->pg) == CONNECTION_OK) {
+      /* libpq failed (out of memory) and the connection did not: the query is still on it, for the next one to
+         drain. */
+      return failed_step(env, c, cur);
     }
     if (got == PUMP_LOST) {
       c->inflight = false;
@@ -1119,6 +1186,8 @@ static an_term advance(an_env *env, conn *c, query *cur, int64_t max_rows, int64
     }
     /* PUMP_END: the phase is over and the connection is idle again. */
     c->inflight = false;
+    /* libpq keeps the notifications of a LISTEN until they are asked for, and nothing here gives them. */
+    for (PGnotify *note; (note = pq.notifies(c->pg)) != NULL;) pq.freemem(note);
     if (cur->phase == P_DRAIN) {
       /* The failures of the query drained belong to the task that sent it; this one starts clean. A statement that
          it prepared and never cached goes at a CHORE; one whose PREPARE failed left none, and a DEALLOCATE of it
@@ -1184,9 +1253,23 @@ static bool read_options(an_env *env, an_term t, int64_t *rows, int64_t *bytes) 
          an_get_int(env, f[0], rows) && an_get_int(env, f[1], bytes) && *rows > 0 && *bytes > 0;
 }
 
+static void sleep_ms(int ms) {
+#if defined(_WIN32)
+  Sleep((DWORD)ms);
+#else
+  struct timespec pause = {0, (long)ms * 1000000L};
+  (void)nanosleep(&pause, NULL);
+#endif
+}
+
 /* Takes the lock of the connection for one call; false (and the call fails) when another call holds it, which the
-   adapter's mutex rules out. */
+   adapter's mutex rules out. Only fn_stop comes without the mutex, and it holds the lock for a moment, once. */
 static bool enter(an_env *env, conn *c) {
+  if (lock_try(&c->lock)) return true;
+  while (atomic_load(&c->stopping)) {
+    if (lock_try(&c->lock)) return true;
+    sleep_ms(0);
+  }
   if (lock_try(&c->lock)) return true;
   (void)an_raise(env, "postgres: two calls ran on one connection at once");
   return false;
@@ -1406,59 +1489,82 @@ static an_term fn_left(an_env *env, int argc, const an_term *argv) {
   return an_bool(env, left);
 }
 
-static void sleep_ms(int ms) {
+/* Waits until the cancel connection can go on as its last PQcancelPoll said (STATE), at most MS milliseconds; false
+   when it cannot. PQcancelPoll must not be called before: libpq then waits for the socket itself, with no limit. */
+static bool cancel_ready(PGcancelConn *cc, int state, int ms) {
 #if defined(_WIN32)
-  Sleep((DWORD)ms);
+  /* The module links no Winsock: turns of a short sleep, so a server that does not answer can take longer here. */
+  (void)cc;
+  (void)state;
+  (void)ms;
+  sleep_ms(1);
+  return true;
 #else
-  struct timespec pause = {0, (long)ms * 1000000L};
-  (void)nanosleep(&pause, NULL);
-#endif
-}
-
-/* Milliseconds of a clock that only goes forward; a sleep of 1 ms takes about 15 ms on Windows, so turns of a loop
-   are no clock. */
-static uint64_t now_ms(void) {
-#if defined(_WIN32)
-  return (uint64_t)GetTickCount64();
-#else
-  struct timespec t;
-  if (clock_gettime(CLOCK_MONOTONIC, &t) != 0) return 0;
-  return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u;
+  struct pollfd one = {.fd = pq_cancel.socket(cc), .events = state == PGRES_POLLING_READING ? POLLIN : POLLOUT};
+  uint64_t end = now_ms() + (uint64_t)ms;
+  int ready;
+  /* The collector stops threads with signals. */
+  while ((ready = poll(&one, 1, ms)) < 0 && errno == EINTR) {
+    uint64_t now = now_ms();
+    ms = now < end ? (int)(end - now) : 0;
+  }
+  return ready > 0;
 #endif
 }
 
 /* Sends the cancel request with libpq 17's PQcancelStart and PQcancelPoll, and gives up after CANCEL_WAIT_MS: a
-   server that does not answer would hold a thread of the compute pool. It polls every millisecond instead of waiting
-   on the socket, which keeps it the same on every system; it runs only after a task was cancelled in a query. */
+   server that does not answer would hold a thread of the compute pool. */
 #define CANCEL_WAIT_MS 5000
 
 static void cancel_polled(PGconn *pg) {
   PGcancelConn *cc = pq_cancel.create(pg);
   if (!cc) return;
   if (pq_cancel.start(cc)) {
-    /* The count of turns bounds the loop too, should the clock fail: each turn sleeps at least a millisecond. */
-    uint64_t started = now_ms();
-    for (int turn = 0; turn < CANCEL_WAIT_MS && now_ms() - started < CANCEL_WAIT_MS; turn++) {
-      int state = pq_cancel.poll(cc);
-      if (state == PGRES_POLLING_OK || state == PGRES_POLLING_FAILED) break;
-      sleep_ms(1);
+    uint64_t started = now_ms(), spent = 0;
+    int state = PGRES_POLLING_WRITING;
+    while (state != PGRES_POLLING_OK && state != PGRES_POLLING_FAILED && spent < CANCEL_WAIT_MS &&
+           cancel_ready(cc, state, (int)(CANCEL_WAIT_MS - spent))) {
+      state = pq_cancel.poll(cc);
+      spent = now_ms() - started;
     }
   }
   pq_cancel.finish(cc);
 }
 
+/* stop(conn): the first half of a close, made while another task may be in a query. That query ends at its next call
+   with the error of a closed connection, and its wait for the socket ends now, since the socket is shut down (not
+   closed: its number must not go to another connection while a task waits for it). The adapter then takes the mutex
+   and closes the resource. False when a call holds the connection: the adapter tries again. */
+static an_term fn_stop(an_env *env, int argc, const an_term *argv) {
+  (void)argc;
+  conn *c = conn_of(env, argv[0]);
+  if (!c) return an_badarg(env, 0);
+  atomic_store(&c->stopping, true);
+  if (!lock_try(&c->lock)) {
+    atomic_store(&c->stopping, false);
+    return an_bool(env, false);
+  }
+  c->stopped = true;
+#if !defined(_WIN32)
+  /* On Windows (the module links no Winsock) the wait ends by its time, within a second. */
+  if (c->inflight && pq.socket(c->pg) >= 0) (void)shutdown(pq.socket(c->pg), SHUT_RDWR);
+#endif
+  lock_drop(&c->lock);
+  return an_bool(env, true);
+}
+
 /* cancel(conn): asks the server to stop the query that a cancelled task left on the connection (a new connection to
    the server, so on the compute pool). It does nothing when no query was left or another call holds the connection
-   (a compute call of a cancelled task), and fails silently: the drain then waits for the statement to end. Before libpq 17 it is
-   PQcancel, whose connect has no time limit of its own (the system's, about two minutes for a host that does not
-   answer); the server is one that this connection reached, so that is rare. */
+   (a compute call of a cancelled task), or when another task closes the connection, and fails silently: the drain then
+   asks again. Before libpq 17 it is PQcancel, whose connect has no time limit of its own (the system's, about two
+   minutes for a host that does not answer); the server is one that this connection reached, so that is rare. */
 static an_term fn_cancel(an_env *env, int argc, const an_term *argv) {
   char why[256];
   (void)argc;
   conn *c = conn_of(env, argv[0]);
   if (!c) return an_badarg(env, 0);
   if (!lock_try(&c->lock)) return an_void(env);
-  if (!c->inflight) {
+  if (!c->inflight || c->stopped) {
     lock_drop(&c->lock);
     return an_void(env);
   }
@@ -1471,6 +1577,7 @@ static an_term fn_cancel(an_env *env, int argc, const an_term *argv) {
       pq.free_cancel(handle);
     }
   }
+  cancel_made(&c->q);
   lock_drop(&c->lock);
   return an_void(env);
 }
@@ -1481,7 +1588,8 @@ static an_term fn_status(an_env *env, int argc, const an_term *argv) {
   conn *c = conn_of(env, argv[0]);
   if (!c) return an_badarg(env, 0);
   if (!enter(env, c)) return an_void(env);
-  int both = pq.status(c->pg) * 16 + pq.transaction_status(c->pg);
+  int both = c->stopped ? CONNECTION_BAD * 16 + PQTRANS_UNKNOWN
+                        : pq.status(c->pg) * 16 + pq.transaction_status(c->pg);
   lock_drop(&c->lock);
   return an_int(env, both);
 }
@@ -1521,6 +1629,7 @@ static const an_function functions[] = {
   {"resume_big", "(Conn, Options) -> Step", fn_resume_big, AN_DIRTY},
   {"drain", "(Conn) -> Step", fn_drain, AN_SHORT},
   {"left?", "(Conn) -> Bool", fn_left, AN_SHORT},
+  {"stop", "(Conn) -> Bool", fn_stop, AN_SHORT},
   {"cancel", "(Conn) -> Void", fn_cancel, AN_DIRTY},
   {"status", "(Conn) -> Int", fn_status, AN_SHORT},
   {"cache_stats", "(Conn) -> CacheStats", fn_cache_stats, AN_SHORT},

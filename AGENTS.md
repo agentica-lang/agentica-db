@@ -72,7 +72,11 @@ of it, change the tag in both manifests and run `agentica update pool` in both f
   (`cc`, or `CC`); the minimum for a project that uses the package is the one in the README. Download a release
   under `.tools/` (gitignored), never `/tmp`. CI builds Agentica at the commit `AGENTICA_COMMIT` of
   `.github/workflows/ci.yml`, the one of the tag 0.46.0 (`.github/actions/agentica`); a version bump sets it
-  to the commit of the new tag.
+  to the commit of the new tag, there and in `.github/workflows/sanitizers.yml`.
+- A change of `native/db_postgres.c` or `postgres/` also runs `.github/workflows/sanitizers.yml`: the PostgreSQL
+  scenarios and a stress (`tools/postgres_stress.agc`) with AddressSanitizer, UndefinedBehaviorSanitizer and
+  ThreadSanitizer, by `tools/sanitizer/run.sh`, which first proves that each sanitizer sees an error put in a copy. A
+  scenario that measures a time has the tag `@timing`, which that run leaves out.
 - SQLite runs on the native driver when its module builds; `AGENTICA_DB_SQLITE_DRIVER=ffi agentica test --only "on
   sqlite" --tags "not @native"` runs the SQLite scenarios on the FFI driver. PostgreSQL the same, with
   `AGENTICA_DB_POSTGRES_DRIVER=ffi`, and MySQL with `AGENTICA_DB_MYSQL_DRIVER=ffi` (its native driver runs on Linux
@@ -83,9 +87,9 @@ of it, change the tag in both manifests and run `agentica update pool` in both f
   waits (no lock that a call holds, no socket I/O that can block).
 - Run these at the root (`agentica test` finds `specs/steps.agc` by itself). `agentica install` first (it writes the
   pool package of the lock into `deps/`, gitignored). `make check` runs it and `agentica check *.agc sqlite postgres
-  mysql support orm examples specs test`, which is every `.agc` file of the package. `make fmt-check` (as CI) runs
-  `agentica fmt --check` on the same paths (`agentica fmt` fixes them), then `agentica test`: the features of `specs/`
-  and the unit tests of `test/` (not `properties/`).
+  mysql support orm examples specs test tools`, which is every `.agc` file of the package. `make fmt-check` (as CI)
+  runs `agentica fmt --check` on the same paths (`agentica fmt` fixes them), then `agentica test`: the features of
+  `specs/` and the unit tests of `test/` (not `properties/`).
   SQLite needs no server. `--only TEXT` keeps the scenarios and tests whose name contains `TEXT`. CI runs
   `agentica test --jobs 4` (four scenarios at once, also of one file), so a scenario must not share a path, a port or a
   table with another: `[SCRATCH]` is a folder of its own for each scenario, and a scenario on a server names its own

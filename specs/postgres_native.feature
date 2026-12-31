@@ -171,6 +171,35 @@ Feature: PostgreSQL native driver
       | v     |
       | Int 1 |
 
+  # The task is cancelled while its parameter is still on the way: a cancel request that comes before the server has the
+  # whole statement does nothing, so the driver sends the rest first, and asks again while the statement runs.
+  Scenario Outline: A statement cancelled <ms> ms after its start, while it is sent, does not run on on postgres
+    Given a "postgres" database
+    When a task that runs "select pg_sleep(8), length(?::text)" with 60000000 characters is cancelled after <ms> ms, and "select 1 as v" takes under 4000 ms
+    Then the result is:
+      | v     |
+      | Int 1 |
+
+    Examples:
+      | ms  |
+      | 60  |
+      | 90  |
+      | 120 |
+
+  # Without the cache the sql and its parameter go together: the server waits for the lock with the sql alone read, and
+  # the parameter cannot be sent whole.
+  Scenario: A statement cancelled while a lock keeps it from being sent does not wait for the lock on postgres
+    Given a "postgres" database
+    When I open "[URL]&statement_cache=0"
+    And I execute "drop table if exists agentica_db_drain_t"
+    And I execute "create table agentica_db_drain_t (n integer)"
+    And "do $$ begin lock table agentica_db_drain_t; perform pg_sleep(8); end $$" runs on another connection, a task that runs "select length(?::text) from agentica_db_drain_t" with 60000000 characters is cancelled after 300 ms, and "select 1 as v" takes under 4000 ms
+    Then the result is:
+      | v     |
+      | Int 1 |
+    When I execute "drop table agentica_db_drain_t"
+    Then the changed row count is 0
+
   # in_transaction? reads the end of the cancelled statement first: the cancel failed it, so the transaction failed.
   Scenario: A statement cancelled in a transaction leaves it failed on postgres
     Given a "postgres" database
@@ -210,6 +239,21 @@ Feature: PostgreSQL native driver
     Given a "postgres" database
     When a task executes "select pg_sleep(0.3)", another executes "select 1", and I close the connection after 100 ms
     Then it fails with exactly "postgres error: the connection is closed"
+
+  # The close comes at any point of a query: the tasks get the error of a closed connection, and none of them stops.
+  Scenario: Tasks whose connection is closed under them get an error on postgres
+    Given the environment variable "AGENTICA_SCHEDULERS" is "4"
+    And a "postgres" database
+    When I close a connection under 4 tasks that query it, 200 times
+    Then it succeeds
+
+  # The answer of a COMMIT has come whole when the connection ends: the transaction is committed, so the call says so.
+  # With one scheduler, the end has come too when the driver reads the answer.
+  Scenario: A COMMIT that the server confirmed before it hung up is a success on postgres
+    Given the environment variable "AGENTICA_SCHEDULERS" is "1"
+    And a "postgres" database
+    When I execute "begin" and "commit", and the server hangs up right after its last answer
+    Then the changed row count is 0
 
   # A DEALLOCATE ALL drops the statements that wait to be deallocated too: the next batch of DEALLOCATEs does not
   # name them, so it does not fail at the first and leave the rest on the server. Of the 36 statements after it (the
@@ -251,6 +295,7 @@ Feature: PostgreSQL native driver
   # Copying big parameters, or turning a big row into values, takes long for a short call on the scheduler: past
   # 256 KiB the call is made on the compute pool. The list is 40 MB, and the row of the second query 30 MB (libpq still
   # reads that one from the socket in short calls, about a millisecond per MB, hence the wider bound).
+  @timing
   Scenario: Big parameters and rows are copied on the compute pool on postgres
     Given the environment variable "AGENTICA_SCHEDULERS" is "1"
     And a "postgres" database

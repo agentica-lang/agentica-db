@@ -249,3 +249,34 @@ Feature: PostgreSQL
     When I execute "do $$ begin raise exception 'blocked' using errcode = 'P0001', constraint = 'audit_rule'; end $$"
     Then it fails with "postgres error P0001: blocked"
     And the violated constraint is ""
+
+  # The server ends the connection at a message of 1 GB, so the driver does not send one.
+  Scenario: Parameters of more than 1 GB in all are an error and leave the connection working on postgres
+    Given a "postgres" database
+    When I query "select length(coalesce(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)) as n" with a text of 100000000 characters for each placeholder
+    Then it fails with exactly "postgres error: the parameters take more than 1 GB"
+    And the query "select 1 as v" returns:
+      | v     |
+      | Int 1 |
+
+  # The libpq call of the FFI driver goes on after its task was cancelled, on a thread of its own: the next statement
+  # must wait for it, since two calls on one connection at once break the protocol. The native driver cancels it.
+  Scenario: A statement after a cancelled one has the connection for itself on postgres
+    Given a "postgres" database
+    When a task that runs "select pg_sleep(1)" is cancelled after 200 ms, and then "select 1 as v" takes under 3000 ms
+    Then the result is:
+      | v     |
+      | Int 1 |
+
+  Scenario: Queries cancelled while their parameters are read do not end the program on postgres
+    Given a "postgres" database
+    When I cancel 40 queries while they send 60000000 characters
+    Then it succeeds
+
+  # A task that is cancelled in a call with its own limit cannot put the limit of the connection back: the next call does.
+  Scenario: A cancelled call with a timeout does not leave its limit on postgres
+    Given a "postgres" database
+    When a task that runs "select pg_sleep(1)" with a timeout of 5000 ms is cancelled after 200 ms, and then "show statement_timeout" takes under 3000 ms
+    Then the result is:
+      | statement_timeout |
+      | Text 0            |

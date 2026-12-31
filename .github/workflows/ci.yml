@@ -178,8 +178,8 @@ jobs:
         run: |
           agentica --version
           agentica install
-          agentica check *.agc sqlite postgres mysql support orm examples specs test
-          agentica fmt --check *.agc sqlite postgres mysql support orm examples specs test
+          agentica check *.agc sqlite postgres mysql support orm examples specs test tools
+          agentica fmt --check *.agc sqlite postgres mysql support orm examples specs test tools
           cd properties
           agentica install
           agentica check *.agc test

@@ -28,10 +28,12 @@ struct CacheStats
   evictions: Int
 end
 
-## A connection of the module, the mutex that keeps its queries apart, and the caps of a call.
+## A connection of the module, the mutex that keeps its queries apart, the one that keeps its closes apart, and the
+## caps of a call.
 struct Session
   conn: Conn
   lock: Native.Mutex
+  closing: Native.Mutex
   options: Options
 end
 
@@ -46,7 +48,7 @@ def available?() -> Bool = Native.load("db_postgres").ok?
 ## Connects with what libpq takes and a cache of `cache` statements (0: none).
 def open(conninfo: String, cache: Int, options: Options) -> Result[Session]
   conn = try connect(conninfo, cache)
-  ok(Session(conn: conn, lock: Native.mutex(), options: options))
+  ok(Session(conn: conn, lock: Native.mutex(), closing: Native.mutex(), options: options))
 end
 
 ## Runs one statement and gives its rows.
@@ -65,11 +67,26 @@ end
 ## has ended (while it runs, the transaction status is ACTIVE).
 def link_status(session: Session) -> Int = session.lock.synchronize do settled_status(session) end
 
+## Closes the connection; closing it again does nothing. A query that another task runs on it ends with the error of a
+## closed connection. The resource is closed under the mutex, so no call of a query can come after the close.
+def close(session: Session) -> Void
+  session.closing.synchronize do
+    if not Native.closed?(session.conn)
+      while not stop(session.conn)
+        Task.sleep(1)
+      end
+
+      session.lock.synchronize do Native.close(session.conn) end
+    end
+  end
+end
+
 ## Whether the connection is closed.
 def closed?(session: Session) -> Bool = Native.closed?(session.conn)
 
 ## Asks the server to stop the query that a cancelled task left on the connection (a cancel request, on the compute
-## pool). Nothing when no query was left, the connection is closed or a compute call of a cancelled task still holds it.
+## pool). Nothing when no query was left, the connection is closed or a compute call of a cancelled task still holds
+## it.
 def interrupt(session: Session) -> Void
   session.lock.synchronize do
     if not Native.closed?(session.conn)
@@ -154,7 +171,7 @@ struct Planned
 end
 
 # The calls that only this file makes. A connection runs one query at a time, from `start` (or `drain`) to the step
-# that ends it.
+# that ends it. `stop` is the one call made without the mutex.
 extern module "db_postgres"
   compute def connect(conninfo: String, cache: Int) -> Result[Conn]
   def start(conn: Conn, sql: String, params: List[Value], plan: Plan, options: Options) -> Step
@@ -163,6 +180,7 @@ extern module "db_postgres"
   compute def resume_big(conn: Conn, options: Options) -> Step
   def drain(conn: Conn) -> Step
   def left?(conn: Conn) -> Bool
+  def stop(conn: Conn) -> Bool
   compute def cancel(conn: Conn) -> Void
   def status(conn: Conn) -> Int
   def cache_stats(conn: Conn) -> CacheStats
@@ -230,7 +248,7 @@ def finish(session: Session, first: Step) -> Result[Done]
       try wait(session, step)
     end
 
-    # Another task may close the connection meanwhile.
+    # The task that opened the connection may end meanwhile, which closes it.
     return error(CLOSED) if Native.closed?(session.conn)
 
     if step.state == S_BIG

@@ -46,6 +46,9 @@ private
 # PGTransactionStatusType: a transaction is open (INTRANS) or failed (INERROR).
 PQTRANS_INTRANS = 2
 PQTRANS_INERROR = 3
+# What the native driver takes too (MAX_PARAMS_BYTES of native/db_postgres.c): the server ends the connection at a
+# message of 1 GB.
+MAX_PARAMS_BYTES = 1_073_217_535
 ABORTED_COMMIT_SQLSTATE = "25P02"
 ACTIVE_TRANSACTION_SQLSTATE = "25001"
 
@@ -66,18 +69,22 @@ def noun(count: Int) -> String
 end
 
 def check_params(params: List[Value]) -> Result[Void]
+  total = 0
   for param in params
     case param
       Value.Text(text) ->
         return error("postgres error: a text parameter contains a NUL character") if text.include?(String.from_code(0))
 
+        total += text.bytesize
+      Value.Blob(bytes) -> total += 2 * bytes.size
       Value.Null -> next
       Value.Int(_) -> next
       Value.Float(_) -> next
       Value.Bool(_) -> next
-      Value.Blob(_) -> next
     end
   end
+
+  return error("postgres error: the parameters take more than 1 GB") if total > MAX_PARAMS_BYTES
 
   ok()
 end
