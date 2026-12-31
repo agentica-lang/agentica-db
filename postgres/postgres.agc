@@ -261,9 +261,8 @@ def limited[R](conn: Connection, timeout_ms: Int, sql: String, body: Fn[Result[R
   end
 end
 
-# In a transaction the put-back is undone by a rollback, so the limit still counts as left after it. A
-# failed transaction
-# takes no statement but its end, and SET TRANSACTION must be the first of one.
+# In a transaction the put-back is undone by a rollback, so the limit still counts as left after it. A failed
+# transaction takes no statement but its end, and SET TRANSACTION must be the first of one.
 def restore_limit(conn: Connection, verb: String) -> Void
   transaction = link_status(conn.link) % 16
   return if transaction == PQTRANS_INERROR or (transaction == PQTRANS_INTRANS and verb == "set")

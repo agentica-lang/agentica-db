@@ -23,6 +23,8 @@ ln -s "$(realpath "$AGENTICA")" "$work/bin/agentica"
 
 export PATH="$work/bin:$PATH" XDG_CACHE_HOME="$work/cache" CC="$here/cc.sh" DB_SANITIZE="$kind"
 export AGENTICA_DB_POSTGRES_DRIVER=native AGENTICA_SCHEDULERS=4
+# A prebuilt file has no sanitizer in it.
+export AGENTICA_NATIVE_BUILD=all
 preload=
 case "$kind" in
   address)
