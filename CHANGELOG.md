@@ -4,6 +4,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `db_postgres` is also built on the five targets by `.github/workflows/native-prebuilt.yml`, for prebuilt files.
+
 ### Fixed
 
 - The native PostgreSQL driver reported a statement as failed (`server closed the connection unexpectedly`) when the server ended the connection right after the whole answer had come, a confirmed `COMMIT` included. It now gives the answer, and the reason that the server sent before it ended a connection (`57P01`).

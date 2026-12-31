@@ -186,6 +186,10 @@ of it, change the tag in both manifests and run `agentica update pool` in both f
 - Ruby forms first (`start_with?`, `each`, `Value.Text(...)`); style: `agentica-code-guidelines` of the Agentica
   repository. Lines are at most 119 characters.
 - Every user-visible change adds a line under `## [Unreleased]` of `CHANGELOG.md`.
+- The prebuilt files: `.github/workflows/native-prebuilt.yml`, run by hand on `main` for one module, uploads them to
+  the release `native-<source>` and prints the `prebuilt` row for `agentica.toml`. A change of any file of `native/`
+  gives every module another key, and users then build from source until a release has new rows. CI and the sanitizers
+  build from source always (`AGENTICA_NATIVE_BUILD=all`).
 - At a release, replace the `TAG` placeholder of the install lines (README.md, site/content/_index.md,
   site/content/getting-started.md) with the new tag.
 - A line that is only `end` is followed by an empty line, except before another `end`, `else`, `elsif`, a closing `)`

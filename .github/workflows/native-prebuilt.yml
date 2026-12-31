@@ -1,14 +1,14 @@
 name: Native prebuilt
 
-# The prebuilt db_sqlite on the five targets: native/db_sqlite.c built with -DDB_SQLITE_STATIC and the SQLite of
-# native/sqlite_static.c, which tools/sqlite_amalgamation.py fetches, by the reusable workflow of agentica-lang/packages
-# (https://www.agentica-lang.com/packages/native-prebuilt/). A push of the tag native-<source> (`agentica native source
-# db_sqlite` prints the key) or a run by hand uploads the five files to the release native-<source> and prints the
-# `prebuilt` row of [native.db_sqlite] in its summary; a pull request that changes what they are built from builds
-# them without uploading, with a read-only token.
+# The prebuilt db_sqlite and db_postgres on the five targets, by the reusable workflow of agentica-lang/packages
+# (https://www.agentica-lang.com/packages/native-prebuilt/). db_sqlite is native/db_sqlite.c built with
+# -DDB_SQLITE_STATIC and the SQLite of native/sqlite_static.c, which tools/sqlite_amalgamation.py fetches; db_postgres
+# is native/db_postgres.c alone, which opens the system libpq. A run by hand on main (`gh workflow run
+# native-prebuilt.yml -f module=db_postgres`) uploads the five files of one module to the release native-<source> and
+# prints the `prebuilt` row of its table in agentica.toml in the summary. `agentica native source NAME` prints the key,
+# which is another one for each module, so each has a release of its own. A pull request that changes what they are
+# built from builds both without uploading, with a read-only token.
 on:
-  push:
-    tags: ['native-*']
   pull_request:
     paths:
       - 'native/**'
@@ -16,6 +16,12 @@ on:
       - 'tools/sqlite_amalgamation.py'
       - '.github/workflows/native-prebuilt.yml'
   workflow_dispatch:
+    inputs:
+      module:
+        description: The module to build and upload.
+        type: choice
+        options: [db_postgres, db_sqlite]
+        required: true
 
 permissions:
   contents: read
@@ -23,23 +29,33 @@ permissions:
 jobs:
   check:
     if: github.event_name == 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - module: db_sqlite
+            prepare: $PYTHON -I tools/sqlite_amalgamation.py build/sqlite
+            extra-args: -DDB_SQLITE_STATIC -Ibuild/sqlite native/sqlite_static.c -lm
+          - module: db_postgres
     uses: agentica-lang/packages/.github/workflows/native-prebuilt.yml@ed805750db83fb8ee7c6b8eb645d179b2dbc55a7
     with:
-      module: db_sqlite
+      module: ${{ matrix.module }}
       agentica-version: 0.46.0
       agentica-sha256: 97747d18eadf2d9672c027bb11e706043b758bfff5e7a90cc45af80302086a38
-      prepare: $PYTHON -I tools/sqlite_amalgamation.py build/sqlite
-      extra-args: -DDB_SQLITE_STATIC -Ibuild/sqlite native/sqlite_static.c -lm
+      prepare: ${{ matrix.prepare }}
+      extra-args: ${{ matrix.extra-args }}
       dry-run: true
 
   upload:
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch'
     permissions:
       contents: write
     uses: agentica-lang/packages/.github/workflows/native-prebuilt.yml@ed805750db83fb8ee7c6b8eb645d179b2dbc55a7
     with:
-      module: db_sqlite
+      module: ${{ inputs.module }}
       agentica-version: 0.46.0
       agentica-sha256: 97747d18eadf2d9672c027bb11e706043b758bfff5e7a90cc45af80302086a38
-      prepare: $PYTHON -I tools/sqlite_amalgamation.py build/sqlite
-      extra-args: -DDB_SQLITE_STATIC -Ibuild/sqlite native/sqlite_static.c -lm
+      prepare: ${{ inputs.module == 'db_sqlite' && '$PYTHON -I tools/sqlite_amalgamation.py build/sqlite' || '' }}
+      extra-args: >-
+        ${{ inputs.module == 'db_sqlite'
+        && '-DDB_SQLITE_STATIC -Ibuild/sqlite native/sqlite_static.c -lm' || '' }}

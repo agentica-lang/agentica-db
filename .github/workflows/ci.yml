@@ -12,6 +12,8 @@ env:
   # The package needs Agentica 0.40.0 or later: .github/actions/agentica
   # builds the commit of the tag 0.46.0 of agentica-lang/agentica.
   AGENTICA_COMMIT: d54761ab3d46bfb7a23473c4de1351c692240688
+  # Tests the sources, never a file of a `prebuilt` row of agentica.toml.
+  AGENTICA_NATIVE_BUILD: all
 
 jobs:
   # The whole suite runs twice, once per MySQL server: MariaDB 11 and MySQL 8.4 differ (MySQL does not prepare
