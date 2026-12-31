@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A statement of the native PostgreSQL driver whose task was cancelled while the statement was still being sent ran to its end, and the next one waited for it. The driver now sends the rest before the cancel request, and asks again while the statement runs.
 - Closing a PostgreSQL connection of the native driver while another task queried it could stop that task (`RUNTIME-NATIVE-CLOSED`) or make it wait on the socket of another connection. The query now ends with `postgres error: the connection is closed`.
 - On the FFI driver of PostgreSQL, a statement after a cancelled one, or of another task, ran on the connection while the libpq call of the first still did, which broke the protocol. It now waits for that call to end.
+- A task cancelled in a PostgreSQL call with its own `timeout_ms` left that limit on the connection. The next statement now puts the limit of the connection back.
 
 ## [0.16.1] - 2026-12-20
 

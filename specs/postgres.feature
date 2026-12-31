@@ -258,3 +258,11 @@ Feature: PostgreSQL
     Then the result is:
       | v     |
       | Int 1 |
+
+  # A task that is cancelled in a call with its own limit cannot put the limit of the connection back: the next call does.
+  Scenario: A cancelled call with a timeout does not leave its limit on postgres
+    Given a "postgres" database
+    When a task that runs "select pg_sleep(1)" with a timeout of 5000 ms is cancelled after 200 ms, and then "show statement_timeout" takes under 3000 ms
+    Then the result is:
+      | statement_timeout |
+      | Text 0            |

@@ -41,11 +41,13 @@ BEGIN_SQL = "BEGIN"
 ## An open connection and the `statement_timeout` it was opened with (0: none). `link` is public because a struct
 ## has no private fields, but its type is not exported (a user cannot name it): treat it as opaque and pass the
 ## `Connection` around. Every statement runs with `calls` held: the libpq call of a cancelled task keeps it until it
-## ends, so no other call comes on the connection meanwhile.
+## ends, so no other call comes on the connection meanwhile. `limits` has the key `LEFT` while the session may have the
+## limit of a call instead of its own.
 struct Connection
   link: Link
   timeout_ms: Int = 0
   calls: Native.Mutex
+  limits: ATS[String, Bool]
 end
 
 ## Connects with a `postgres://` or `postgresql://` url, which libpq parses (`?sslmode=disable`, `connect_timeout`
@@ -56,7 +58,8 @@ def open(url: String) -> Result[Connection]
 
   target = try PostgresUrl.parse(url)
   link = try connect(target)
-  conn = Connection(link: link, timeout_ms: target.timeout_ms, calls: Native.mutex())
+  limits: ATS[String, Bool] = ATS.new()
+  conn = Connection(link: link, timeout_ms: target.timeout_ms, calls: Native.mutex(), limits: limits)
   try limit_session(conn)
   ok(conn)
 end
@@ -147,6 +150,7 @@ PQTRANS_UNKNOWN = 4
 # any other statement of the transaction, 25001).
 TRANSACTION_VERBS = Set.new(["begin", "start", "commit", "end", "rollback", "abort", "savepoint", "release", "set"])
 SET_TIMEOUT_SQL = "SELECT set_config('statement_timeout', ?, false)"
+LEFT = "left"
 DRIVER_VARIABLE = "AGENTICA_DB_POSTGRES_DRIVER"
 
 # The connection of the driver that runs it.
@@ -190,15 +194,16 @@ def closed?(link: Link) -> Bool
 end
 
 def status_of(conn: Connection) -> Status
-  both = conn.calls.synchronize do
-    case conn.link
-      Link.Native(session) -> PostgresNative.link_status(session)
-      Link.Ffi(handle, _) if Native.closed?(handle) -> CONNECTION_BAD * 16 + PQTRANS_UNKNOWN
-      Link.Ffi(handle, _) -> PostgresFfi.status(handle)
-    end
-  end
-
+  both = conn.calls.synchronize do link_status(conn.link) end
   Status(connection: both / 16, transaction: both % 16)
+end
+
+def link_status(link: Link) -> Int
+  case link
+    Link.Native(session) -> PostgresNative.link_status(session)
+    Link.Ffi(handle, _) if Native.closed?(handle) -> CONNECTION_BAD * 16 + PQTRANS_UNKNOWN
+    Link.Ffi(handle, _) -> PostgresFfi.status(handle)
+  end
 end
 
 def run_query(link: Link, sql: String, params: List[Value]) -> Result[List[Row]]
@@ -230,15 +235,40 @@ end
 # be preceded by any other statement. The put-back is not part of the result. It runs under the short limit of the
 # call, so it can fail like any statement: on a lost connection (the next call says so), in a transaction that the
 # body's failure aborted (the rollback undoes the SET too), or on a timeout of its own; the connection then keeps the
-# limit of the call until the next put-back.
+# limit of the call until the next put-back. The next statement makes the one that failed, or that a cancelled task did
+# not reach (LEFT).
 def limited[R](conn: Connection, timeout_ms: Int, sql: String, body: Fn[Result[R]]) -> Result[R]
   conn.calls.synchronize do
-    return body.call() if timeout_ms < 0 or timeout_ms == conn.timeout_ms or controls_transaction?(sql)
+    own = timeout_ms < 0 or timeout_ms == conn.timeout_ms
+    return body.call() if own and not ATS.has_key?(conn.limits, LEFT)
 
+    controls = controls_transaction?(sql)
+    if ATS.has_key?(conn.limits, LEFT)
+      restore_limit(conn, controls)
+    end
+
+    return body.call() if own or controls
+
+    was_left = ATS.has_key?(conn.limits, LEFT)
+    ATS.put(conn.limits, LEFT, true)
     try set_statement_timeout(conn.link, timeout_ms)
     done = body.call()
-    put_back_statement_timeout(conn)
+    if put_back_statement_timeout(conn) and not was_left
+      ATS.delete(conn.limits, LEFT)
+    end
+
     done
+  end
+end
+
+# In a transaction the put-back is undone by a rollback, so the limit still counts as left after it.
+def restore_limit(conn: Connection, controls: Bool) -> Void
+  transaction = link_status(conn.link) % 16
+  open = transaction == PQTRANS_INTRANS or transaction == PQTRANS_INERROR
+  return if open and controls
+
+  if put_back_statement_timeout(conn) and not open
+    ATS.delete(conn.limits, LEFT)
   end
 end
 
@@ -269,12 +299,13 @@ end
 
 # The limit of the url, or, when the url sets none, whatever the server gives the session (a role or database setting,
 # or the `options` of the url): a NULL value resets the variable to that.
-def put_back_statement_timeout(conn: Connection) -> Void
+def put_back_statement_timeout(conn: Connection) -> Bool
+  limit = Value.Null
   if conn.timeout_ms > 0
-    _ = set_statement_timeout(conn.link, conn.timeout_ms)
-  else
-    _ = run_query(conn.link, SET_TIMEOUT_SQL, [Value.Null])
+    limit = Value.Text(conn.timeout_ms.to_s)
   end
+
+  run_query(conn.link, SET_TIMEOUT_SQL, [limit]).ok?
 end
 
 # A NUL ends a C.String early, and the VM stops the program at the call (RUNTIME-INVALID-CHARACTER).
