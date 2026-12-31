@@ -171,6 +171,21 @@ Feature: PostgreSQL native driver
       | v     |
       | Int 1 |
 
+  # The task is cancelled while its parameter is still on the way: a cancel request that comes before the server has the
+  # whole statement does nothing, so the driver sends the rest first, and asks again while the statement runs.
+  Scenario Outline: A statement cancelled <ms> ms after its start, while it is sent, does not run on on postgres
+    Given a "postgres" database
+    When a task that runs "select pg_sleep(8), length(?::text)" with 60000000 characters is cancelled after <ms> ms, and "select 1 as v" takes under 4000 ms
+    Then the result is:
+      | v     |
+      | Int 1 |
+
+    Examples:
+      | ms  |
+      | 60  |
+      | 90  |
+      | 120 |
+
   # in_transaction? reads the end of the cancelled statement first: the cancel failed it, so the transaction failed.
   Scenario: A statement cancelled in a transaction leaves it failed on postgres
     Given a "postgres" database

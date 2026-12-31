@@ -9,8 +9,9 @@
  * can and reads what has come, and when it would wait it gives the socket back (`Step.state` READ or WRITE). The
  * adapter (postgres/native.agc) waits for it with Native.wait_readable or wait_writable, which parks only its task,
  * and calls `resume` again. The query of a connection goes through phases:
- *   - DRAIN: the results of a query that a cancelled task left on the connection, read and dropped, after one cancel
- *     request (CANCEL, the one compute call of the path, since PQcancel connects to the server);
+ *   - DRAIN: the rest of a query that a cancelled task left on the connection is sent, and its results are read and
+ *     dropped, after a cancel request (CANCEL, the one compute call of the path, since PQcancel connects to the
+ *     server), which is made again while the query still runs;
  *   - CHORE: the DEALLOCATE of the statements that the cache let go, in one round trip, when enough are waiting and no
  *     transaction is open;
  *   - PREPARE: a statement that the cache does not hold yet is prepared under a name of its own (`agentica_N`);
@@ -350,10 +351,12 @@ typedef struct {
 /* The query that runs on a connection, from `start` to its last rows. `slot` is its cache entry (-1: none, or not
    prepared yet), `hit` that it came from the cache (the one case a refusal of the server is tried again), `idle` that
    no transaction was open when it was sent, `replan` that the server refused it because its result type changed,
-   `forgot` that it drops every prepared statement of the session (DEALLOCATE ALL, DISCARD ALL). */
+   `forgot` that it drops every prepared statement of the session (DEALLOCATE ALL, DISCARD ALL). `cancels` counts the
+   cancel requests of its DRAIN, and `cancel_at` (now_ms) is when the next one is due. */
 typedef struct {
-  int phase;
-  bool keep, cache, flush, forgot, hit, retried, idle, cancelled, drain_only, dirty, big, prepared, replan;
+  int phase, cancels;
+  uint64_t cancel_at;
+  bool keep, cache, flush, forgot, hit, retried, idle, drain_only, dirty, big, prepared, replan;
   char *sql;
   size_t len;
   uint64_t hash;
@@ -880,6 +883,18 @@ static int64_t changed_rows(PGresult *res) {
 
 /* ---- The phases. ---- */
 
+/* Milliseconds of a clock that only goes forward; a sleep of 1 ms takes about 15 ms on Windows, so turns of a loop
+   are no clock. */
+static uint64_t now_ms(void) {
+#if defined(_WIN32)
+  return (uint64_t)GetTickCount64();
+#else
+  struct timespec t;
+  if (clock_gettime(CLOCK_MONOTONIC, &t) != 0) return 0;
+  return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u;
+#endif
+}
+
 enum { PUMP_RESULT, PUMP_END, PUMP_READ, PUMP_WRITE, PUMP_LOST };
 
 /* Moves the query on without waiting: flushes what libpq has to send, reads what has come, leaves a COPY that a
@@ -1066,6 +1081,17 @@ static an_term failed_step(an_env *env, conn *c, query *cur) {
   return failed;
 }
 
+/* Whether to ask the server now to stop the query of a cancelled task (a compute call), once all of the query is sent. A
+   request that reaches the server before it has read the whole query does nothing, so it is made again while the query
+   runs, each time after twice as long (the adapter resumes at least once a second). */
+#define CANCEL_AGAIN_MS 500
+static bool cancel_due(const query *cur) { return cur->cancels == 0 || now_ms() >= cur->cancel_at; }
+
+static void cancel_made(query *cur) {
+  cur->cancel_at = now_ms() + ((uint64_t)CANCEL_AGAIN_MS << (cur->cancels < 6 ? cur->cancels : 6));
+  cur->cancels++;
+}
+
 /* Runs the phases of CUR until it must wait, has rows to give, or ends. */
 static an_term advance(an_env *env, conn *c, query *cur, int64_t max_rows, int64_t max_bytes) {
   for (;;) {
@@ -1093,11 +1119,7 @@ static an_term advance(an_env *env, conn *c, query *cur, int64_t max_rows, int64
     PGresult *r;
     int got = pump(c, cur, &r);
     if (got == PUMP_READ || got == PUMP_WRITE) {
-      if (cur->phase == P_DRAIN && !cur->cancelled) {
-        /* The query of a cancelled task still runs: ask the server to stop it, once (a compute call). */
-        cur->cancelled = true;
-        return step_state(env, c, S_CANCEL);
-      }
+      if (cur->phase == P_DRAIN && got == PUMP_READ && cancel_due(cur)) return step_state(env, c, S_CANCEL);
       return step_state(env, c, got == PUMP_READ ? S_READ : S_WRITE);
     }
     if (got == PUMP_LOST) {
@@ -1420,18 +1442,6 @@ static void sleep_ms(int ms) {
 #endif
 }
 
-/* Milliseconds of a clock that only goes forward; a sleep of 1 ms takes about 15 ms on Windows, so turns of a loop
-   are no clock. */
-static uint64_t now_ms(void) {
-#if defined(_WIN32)
-  return (uint64_t)GetTickCount64();
-#else
-  struct timespec t;
-  if (clock_gettime(CLOCK_MONOTONIC, &t) != 0) return 0;
-  return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u;
-#endif
-}
-
 /* Sends the cancel request with libpq 17's PQcancelStart and PQcancelPoll, and gives up after CANCEL_WAIT_MS: a
    server that does not answer would hold a thread of the compute pool. It polls every millisecond instead of waiting
    on the socket, which keeps it the same on every system; it runs only after a task was cancelled in a query. */
@@ -1476,6 +1486,7 @@ static an_term fn_cancel(an_env *env, int argc, const an_term *argv) {
       pq.free_cancel(handle);
     }
   }
+  cancel_made(&c->q);
   lock_drop(&c->lock);
   return an_void(env);
 }
