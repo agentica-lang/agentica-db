@@ -4,9 +4,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.16.2] - 2026-12-31
+
+Needs Agentica 0.40.0 or later (`agentica = "0.40.0"` in `agentica.toml`); CI runs it on Agentica 0.46.0.
+
 ### Added
 
-- `db_postgres` is also built on the five targets by `.github/workflows/native-prebuilt.yml`, for prebuilt files.
+- `db_postgres`, the native PostgreSQL driver, comes prebuilt for Linux (x86_64 and arm64, glibc 2.28 or later), macOS 12 or later and Windows (x86_64): `agentica install`, `add` and `update` download it, and a program needs no C compiler for it. Where the file cannot be had, Agentica builds it from source as before; `AGENTICA_NATIVE_BUILD=db_postgres` always does.
 
 ### Fixed
 
