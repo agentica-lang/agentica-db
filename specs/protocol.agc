@@ -180,13 +180,14 @@ struct QueryJsonList
 end
 
 ## Runs `sql` in a task that is cancelled after `cancel_after_ms`, with a text of `size` characters as its parameter
-## when that is not 0. With a `query`, its rows follow, unless they took `limit_ms` or more.
+## when that is not 0, and with its own `timeout_ms` when that is not -1. With a `query`, its rows follow, unless they took `limit_ms` or more.
 struct CancelTask
   sql: String
   cancel_after_ms: Int
   query: String = ""
   limit_ms: Int = 0
   size: Int = 0
+  timeout_ms: Int = -1
 end
 
 struct QueryEach

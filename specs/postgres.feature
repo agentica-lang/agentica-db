@@ -249,3 +249,12 @@ Feature: PostgreSQL
     When I execute "do $$ begin raise exception 'blocked' using errcode = 'P0001', constraint = 'audit_rule'; end $$"
     Then it fails with "postgres error P0001: blocked"
     And the violated constraint is ""
+
+  # The libpq call of the FFI driver goes on after its task was cancelled, on a thread of its own: the next statement
+  # must wait for it, since two calls on one connection at once break the protocol. The native driver cancels it.
+  Scenario: A statement after a cancelled one has the connection for itself on postgres
+    Given a "postgres" database
+    When a task that runs "select pg_sleep(1)" is cancelled after 200 ms, and then "select 1 as v" takes under 3000 ms
+    Then the result is:
+      | v     |
+      | Int 1 |

@@ -40,10 +40,12 @@ BEGIN_SQL = "BEGIN"
 
 ## An open connection and the `statement_timeout` it was opened with (0: none). `link` is public because a struct
 ## has no private fields, but its type is not exported (a user cannot name it): treat it as opaque and pass the
-## `Connection` around.
+## `Connection` around. Every statement runs with `calls` held: the libpq call of a cancelled task keeps it until it
+## ends, so no other call comes on the connection meanwhile.
 struct Connection
   link: Link
   timeout_ms: Int = 0
+  calls: Native.Mutex
 end
 
 ## Connects with a `postgres://` or `postgresql://` url, which libpq parses (`?sslmode=disable`, `connect_timeout`
@@ -54,7 +56,7 @@ def open(url: String) -> Result[Connection]
 
   target = try PostgresUrl.parse(url)
   link = try connect(target)
-  conn = Connection(link: link, timeout_ms: target.timeout_ms)
+  conn = Connection(link: link, timeout_ms: target.timeout_ms, calls: Native.mutex())
   try limit_session(conn)
   ok(conn)
 end
@@ -98,7 +100,7 @@ end
 def in_transaction?(conn: Connection) -> Bool
   return false if closed?(conn.link)
 
-  status = status_of(conn.link).transaction
+  status = status_of(conn).transaction
   status == PQTRANS_INTRANS or status == PQTRANS_INERROR
 end
 
@@ -107,7 +109,7 @@ end
 def connected?(conn: Connection) -> Bool
   return false if closed?(conn.link)
 
-  status = status_of(conn.link)
+  status = status_of(conn)
   status.connection == CONNECTION_OK and status.transaction != PQTRANS_UNKNOWN
 end
 
@@ -116,12 +118,12 @@ end
 def healthy?(conn: Connection) -> Bool
   return false if closed?(conn.link)
 
-  status = status_of(conn.link)
+  status = status_of(conn)
   return false if status.connection != CONNECTION_OK or status.transaction == PQTRANS_UNKNOWN
 
   return true if status.transaction == PQTRANS_INERROR
 
-  run_query(conn.link, "SELECT 1", []).ok?
+  conn.calls.synchronize do run_query(conn.link, "SELECT 1", []).ok? end
 end
 
 ## The statement cache of a connection of the native driver; none for the FFI driver, which has none, and for a closed
@@ -136,6 +138,7 @@ end
 private
 
 CONNECTION_OK = 0
+CONNECTION_BAD = 1
 # PGTransactionStatusType: a transaction is open (INTRANS) or failed (INERROR), or the state is not known.
 PQTRANS_INTRANS = 2
 PQTRANS_INERROR = 3
@@ -186,11 +189,13 @@ def closed?(link: Link) -> Bool
   end
 end
 
-def status_of(link: Link) -> Status
-  both = 0
-  case link
-    Link.Native(session) -> both = PostgresNative.link_status(session)
-    Link.Ffi(handle, _) -> both = PostgresFfi.status(handle)
+def status_of(conn: Connection) -> Status
+  both = conn.calls.synchronize do
+    case conn.link
+      Link.Native(session) -> PostgresNative.link_status(session)
+      Link.Ffi(handle, _) if Native.closed?(handle) -> CONNECTION_BAD * 16 + PQTRANS_UNKNOWN
+      Link.Ffi(handle, _) -> PostgresFfi.status(handle)
+    end
   end
 
   Status(connection: both / 16, transaction: both % 16)
@@ -227,12 +232,14 @@ end
 # body's failure aborted (the rollback undoes the SET too), or on a timeout of its own; the connection then keeps the
 # limit of the call until the next put-back.
 def limited[R](conn: Connection, timeout_ms: Int, sql: String, body: Fn[Result[R]]) -> Result[R]
-  return body.call() if timeout_ms < 0 or timeout_ms == conn.timeout_ms or controls_transaction?(sql)
+  conn.calls.synchronize do
+    return body.call() if timeout_ms < 0 or timeout_ms == conn.timeout_ms or controls_transaction?(sql)
 
-  try set_statement_timeout(conn.link, timeout_ms)
-  done = body.call()
-  put_back_statement_timeout(conn)
-  done
+    try set_statement_timeout(conn.link, timeout_ms)
+    done = body.call()
+    put_back_statement_timeout(conn)
+    done
+  end
 end
 
 def controls_transaction?(sql: String) -> Bool

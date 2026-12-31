@@ -200,6 +200,7 @@ struct Job
   conn: Db.Connection
   sql: String
   params: List[Db.Value] = []
+  timeout_ms: Int = -1
 end
 
 # A proxy of the server at `target`; `last` has a key once the next answer is the last one.
@@ -1803,7 +1804,7 @@ def fresh_execute(job: Fresh) -> Result[Int]
 end
 
 # A runtime error in the task ends only the task, and its await gives it as an error.
-def run_job(job: Job) -> Result[Int] = Db.execute(job.conn, job.sql, job.params)
+def run_job(job: Job) -> Result[Int] = Db.execute(job.conn, job.sql, job.params, job.timeout_ms)
 
 def execute_in_task(state: State, sql: String) -> State
   with_conn(state) do |conn|
@@ -2065,7 +2066,8 @@ def cancel_task(state: State, req: Protocol.CancelTask) -> State
       params = [Db.Value.Text("x" * req.size)]
     end
 
-    task = Task.spawn(&run_job, Job(conn: conn, sql: Cells.expand(req.sql), params: params))
+    job = Job(conn: conn, sql: Cells.expand(req.sql), params: params, timeout_ms: req.timeout_ms)
+    task = Task.spawn(&run_job, job)
     Task.sleep(req.cancel_after_ms)
     Task.cancel(task)
     return recorded(state, Outcome.Done) if req.query.empty?
