@@ -59,6 +59,7 @@
 typedef struct pg_conn PGconn;
 typedef struct pg_result PGresult;
 typedef struct pg_cancel PGcancel;
+typedef struct pgNotify PGnotify;
 typedef struct pg_cancel_conn PGcancelConn;
 typedef unsigned int Oid;
 
@@ -126,6 +127,7 @@ typedef struct {
   int (*getisnull)(const PGresult *, int, int);
   unsigned char *(*unescape_bytea)(const unsigned char *, size_t *);
   void (*freemem)(void *);
+  PGnotify *(*notifies)(PGconn *);
   int (*put_copy_end)(PGconn *, const char *);
   int (*get_copy_data)(PGconn *, char **, int);
   PGcancel *(*get_cancel)(PGconn *);
@@ -181,6 +183,7 @@ static const struct {
   SYM("PQgetisnull", getisnull),
   SYM("PQunescapeBytea", unescape_bytea),
   SYM("PQfreemem", freemem),
+  SYM("PQnotifies", notifies),
   SYM("PQputCopyEnd", put_copy_end),
   SYM("PQgetCopyData", get_copy_data),
   SYM("PQgetCancel", get_cancel),
@@ -1177,6 +1180,8 @@ static an_term advance(an_env *env, conn *c, query *cur, int64_t max_rows, int64
     }
     /* PUMP_END: the phase is over and the connection is idle again. */
     c->inflight = false;
+    /* libpq keeps the notifications of a LISTEN until they are asked for, and nothing here gives them. */
+    for (PGnotify *note; (note = pq.notifies(c->pg)) != NULL;) pq.freemem(note);
     if (cur->phase == P_DRAIN) {
       /* The failures of the query drained belong to the task that sent it; this one starts clean. A statement that
          it prepared and never cached goes at a CHORE; one whose PREPARE failed left none, and a DEALLOCATE of it

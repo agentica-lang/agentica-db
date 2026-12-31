@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The cancel request of the native PostgreSQL driver with libpq 17 or later gave up after 5 seconds only when the server had accepted its connection. It now does when the server does not answer at all, too.
 - PostgreSQL parameters of more than 1 GB in all are now an error (`postgres error: the parameters take more than 1 GB`). The server ended the connection, and a libpq without the fix of CVE-2025-12818 could write out of bounds.
 - When libpq ran out of memory in the middle of a query, a connection of the native PostgreSQL driver that was still up answered every later statement with `another command is already in progress`. The next statement now reads the rest of that query first.
+- The native PostgreSQL driver frees the notifications that come to a connection after a `LISTEN`; the memory of the process grew with them.
 
 ## [0.16.1] - 2026-12-20
 
