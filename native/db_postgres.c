@@ -39,11 +39,13 @@
 #endif
 #include <dlfcn.h>
 #include <pthread.h>
+#include <sys/socket.h>
 #endif
 
 #include <inttypes.h>
 #include <limits.h>
 #include <math.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -398,6 +400,10 @@ typedef struct {
   dropped gone;
   uint64_t tick, serial, hits, misses, evictions;
   bool inflight, flushing;
+  /* Another task closes the connection, and no query goes on (fn_stop): `stopping` while it asks for the lock and
+     after, `stopped` (under the lock) once it had it. */
+  atomic_bool stopping;
+  bool stopped;
   int copy;
   /* The name of a statement whose PREPARE was sent and not read to its end, and whether its COMMAND_OK came (the
      server holds it): a drain lets it go. The result comes before the end of the PREPARE, so a task can be cancelled
@@ -1094,6 +1100,11 @@ static void cancel_made(query *cur) {
 
 /* Runs the phases of CUR until it must wait, has rows to give, or ends. */
 static an_term advance(an_env *env, conn *c, query *cur, int64_t max_rows, int64_t max_bytes) {
+  if (c->stopped) {
+    clear_failure(cur);
+    snprintf(cur->failure, sizeof cur->failure, "postgres error: the connection is closed");
+    return failed_step(env, c, cur);
+  }
   for (;;) {
     switch (cur->phase) {
     case P_START:
@@ -1211,9 +1222,23 @@ static bool read_options(an_env *env, an_term t, int64_t *rows, int64_t *bytes) 
          an_get_int(env, f[0], rows) && an_get_int(env, f[1], bytes) && *rows > 0 && *bytes > 0;
 }
 
+static void sleep_ms(int ms) {
+#if defined(_WIN32)
+  Sleep((DWORD)ms);
+#else
+  struct timespec pause = {0, (long)ms * 1000000L};
+  (void)nanosleep(&pause, NULL);
+#endif
+}
+
 /* Takes the lock of the connection for one call; false (and the call fails) when another call holds it, which the
-   adapter's mutex rules out. */
+   adapter's mutex rules out. Only fn_stop comes without the mutex, and it holds the lock for a moment, once. */
 static bool enter(an_env *env, conn *c) {
+  if (lock_try(&c->lock)) return true;
+  while (atomic_load(&c->stopping)) {
+    if (lock_try(&c->lock)) return true;
+    sleep_ms(0);
+  }
   if (lock_try(&c->lock)) return true;
   (void)an_raise(env, "postgres: two calls ran on one connection at once");
   return false;
@@ -1433,15 +1458,6 @@ static an_term fn_left(an_env *env, int argc, const an_term *argv) {
   return an_bool(env, left);
 }
 
-static void sleep_ms(int ms) {
-#if defined(_WIN32)
-  Sleep((DWORD)ms);
-#else
-  struct timespec pause = {0, (long)ms * 1000000L};
-  (void)nanosleep(&pause, NULL);
-#endif
-}
-
 /* Sends the cancel request with libpq 17's PQcancelStart and PQcancelPoll, and gives up after CANCEL_WAIT_MS: a
    server that does not answer would hold a thread of the compute pool. It polls every millisecond instead of waiting
    on the socket, which keeps it the same on every system; it runs only after a task was cancelled in a query. */
@@ -1460,6 +1476,28 @@ static void cancel_polled(PGconn *pg) {
     }
   }
   pq_cancel.finish(cc);
+}
+
+/* stop(conn): the first half of a close, made while another task may be in a query. That query ends at its next call with
+   the error of a closed connection, and its wait for the socket ends now, since the socket is shut down (not closed:
+   its number must not go to another connection while a task waits for it). The adapter then takes the mutex and
+   closes the resource. False when a call holds the connection: the adapter tries again. */
+static an_term fn_stop(an_env *env, int argc, const an_term *argv) {
+  (void)argc;
+  conn *c = conn_of(env, argv[0]);
+  if (!c) return an_badarg(env, 0);
+  atomic_store(&c->stopping, true);
+  if (!lock_try(&c->lock)) {
+    atomic_store(&c->stopping, false);
+    return an_bool(env, false);
+  }
+  c->stopped = true;
+#if !defined(_WIN32)
+  /* On Windows (the module links no Winsock) the wait ends by its time, within a second. */
+  if (c->inflight && pq.socket(c->pg) >= 0) (void)shutdown(pq.socket(c->pg), SHUT_RDWR);
+#endif
+  lock_drop(&c->lock);
+  return an_bool(env, true);
 }
 
 /* cancel(conn): asks the server to stop the query that a cancelled task left on the connection (a new connection to
@@ -1497,7 +1535,8 @@ static an_term fn_status(an_env *env, int argc, const an_term *argv) {
   conn *c = conn_of(env, argv[0]);
   if (!c) return an_badarg(env, 0);
   if (!enter(env, c)) return an_void(env);
-  int both = pq.status(c->pg) * 16 + pq.transaction_status(c->pg);
+  int both = c->stopped ? CONNECTION_BAD * 16 + PQTRANS_UNKNOWN
+                        : pq.status(c->pg) * 16 + pq.transaction_status(c->pg);
   lock_drop(&c->lock);
   return an_int(env, both);
 }
@@ -1537,6 +1576,7 @@ static const an_function functions[] = {
   {"resume_big", "(Conn, Options) -> Step", fn_resume_big, AN_DIRTY},
   {"drain", "(Conn) -> Step", fn_drain, AN_SHORT},
   {"left?", "(Conn) -> Bool", fn_left, AN_SHORT},
+  {"stop", "(Conn) -> Bool", fn_stop, AN_SHORT},
   {"cancel", "(Conn) -> Void", fn_cancel, AN_DIRTY},
   {"status", "(Conn) -> Int", fn_status, AN_SHORT},
   {"cache_stats", "(Conn) -> CacheStats", fn_cache_stats, AN_SHORT},

@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - The native PostgreSQL driver reported a statement as failed (`server closed the connection unexpectedly`) when the server ended the connection right after the whole answer had come, a confirmed `COMMIT` included. It now gives the answer, and the reason that the server sent before it ended a connection (`57P01`).
 - A statement of the native PostgreSQL driver whose task was cancelled while the statement was still being sent ran to its end, and the next one waited for it. The driver now sends the rest before the cancel request, and asks again while the statement runs.
+- Closing a PostgreSQL connection of the native driver while another task queried it could stop that task (`RUNTIME-NATIVE-CLOSED`) or make it wait on the socket of another connection. The query now ends with `postgres error: the connection is closed`.
 
 ## [0.16.1] - 2026-12-20
 

@@ -62,7 +62,7 @@ end
 ## Closes the connection; closing it again does nothing.
 def close(conn: Connection) -> Void
   case conn.link
-    Link.Native(session) -> Native.close(session.conn)
+    Link.Native(session) -> PostgresNative.close(session)
     Link.Ffi(handle, canceller) ->
       Native.close(canceller)
       Native.close(handle)

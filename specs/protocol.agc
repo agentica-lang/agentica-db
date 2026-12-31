@@ -206,6 +206,11 @@ struct CloseBesideQueries
   close_after_ms: Int
 end
 
+## Closes a new connection `times` times, each under four tasks that query it.
+struct CloseUnderQueries
+  times: Int
+end
+
 ## Executes `first` and `second` through a proxy that closes the connection once it has passed on the answer to `second`.
 struct ExecuteThenCut
   first: String
@@ -519,6 +524,7 @@ enum Request
   QueryEach(QueryEach)
   CacheBesideBig(CacheBesideBig)
   CloseBesideQueries(CloseBesideQueries)
+  CloseUnderQueries(CloseUnderQueries)
   ExecuteThenCut(ExecuteThenCut)
   StatementCache(StatementCache)
   MysqlFlavor(MysqlFlavor)

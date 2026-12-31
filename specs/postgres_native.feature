@@ -226,6 +226,13 @@ Feature: PostgreSQL native driver
     When a task executes "select pg_sleep(0.3)", another executes "select 1", and I close the connection after 100 ms
     Then it fails with exactly "postgres error: the connection is closed"
 
+  # The close comes at any point of a query: the tasks get the error of a closed connection, and none of them stops.
+  Scenario: Tasks whose connection is closed under them get an error on postgres
+    Given the environment variable "AGENTICA_SCHEDULERS" is "4"
+    And a "postgres" database
+    When I close a connection under 4 tasks that query it, 200 times
+    Then it succeeds
+
   # The answer of a COMMIT has come whole when the connection ends: the transaction is committed, so the call says so.
   # With one scheduler, the end has come too when the driver reads the answer.
   Scenario: A COMMIT that the server confirmed before it hung up is a success on postgres

@@ -20,7 +20,6 @@ STUCK_MS = 60_000
 SETTINGS = "statement_cache=8&batch_rows=50&batch_bytes=4096&timeout_ms=2000&options=-c%20client_min_messages%3Derror"
 # The failures of libpq itself have no SQLSTATE; the others are told apart by it.
 CODE_LENGTH = 20
-CLOSED_CRASH = "RUNTIME-NATIVE-CLOSED"
 CONTROLS = ["begin", "commit", "rollback", "deallocate all", "discard all", "listen stress", "notify stress, 'x'"]
 MUST_FAIL = [
   "select 10 / (v - 400) as y from generate_series(1, 500) v",
@@ -164,7 +163,7 @@ def run_slot(slot: Slot) -> Result[Tally]
     for worker in workers
       case Task.await(worker)
         ok(done) -> tally = merge(tally, done)
-        error(crash) -> tally = count(tally, crashed(crash.message))
+        error(crash) -> tally = count(tally, Outcome.Wrong(crash.message))
       end
     end
 
@@ -174,13 +173,6 @@ def run_slot(slot: Slot) -> Result[Tally]
   end
 
   ok(tally)
-end
-
-# A close from another task can come between the check of the driver and its next call, which then ends the task.
-def crashed(message: String) -> Outcome
-  return Outcome.Refused(CLOSED_CRASH) if message.include?(CLOSED_CRASH)
-
-  Outcome.Wrong(message)
 end
 
 def still_works(conn: Db.Connection) -> Outcome
