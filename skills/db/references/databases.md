@@ -8,7 +8,7 @@
 | PostgreSQL | `import Postgres from "pkg/db/postgres"` (`Postgres.driver()`) | `postgres://`, `postgresql://` | `Postgres.open(url_or_conninfo)` (required for libpq conninfo strings without a scheme) |
 | MySQL / MariaDB | `import Mysql from "pkg/db/mysql"` (`Mysql.driver()`) | `mysql://`, `mariadb://` | `Mysql.open(url)` |
 
-- Import only the driver(s) you use: each imported driver builds its native C module on first run (falls back to FFI with a warning if no C compiler is available). Force a driver with `AGENTICA_DB_SQLITE_DRIVER`, `AGENTICA_DB_POSTGRES_DRIVER`, or `AGENTICA_DB_MYSQL_DRIVER` (`native` or `ffi`). MySQL's native driver runs on Linux only.
+- Import only the driver(s) you use: each imported driver builds its native C module on first run (falls back to FFI with a warning if no C compiler is available; the PostgreSQL one is downloaded prebuilt by `agentica install`). Force a driver with `AGENTICA_DB_SQLITE_DRIVER`, `AGENTICA_DB_POSTGRES_DRIVER`, or `AGENTICA_DB_MYSQL_DRIVER` (`native` or `ffi`). MySQL's native driver runs on Linux only.
 - `Db.statement_cache(conn)` returns `Optional[Db.CacheStats]` (`none` on FFI drivers).
 
 ## Placeholders and values

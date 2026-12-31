@@ -34,10 +34,12 @@ windows = { system = "libpq.dll" }
 
 # The native PostgreSQL driver (postgres/native.agc), built from native/db_postgres.c like db_sqlite, by a program that
 # imports the PostgreSQL driver (postgres.agc). It opens the system libpq itself (the library of [native.pq]; on macOS
-# from DYLD_LIBRARY_PATH, Homebrew or Postgres.app), so the build needs no libpq headers. Optional like db_sqlite: when
-# it cannot be built or does not load, the adapter runs the FFI driver (postgres/ffi.agc).
+# from DYLD_LIBRARY_PATH, Homebrew or Postgres.app), so the build needs no libpq headers. Its `prebuilt` files come from
+# .github/workflows/native-prebuilt.yml. Optional like db_sqlite: when it cannot be built or does not load, the adapter
+# runs the FFI driver (postgres/ffi.agc).
 [native.db_postgres]
 build = { sources = ["native/db_postgres.c"] }
+prebuilt = { url = "https://github.com/agentica-lang/agentica-db/releases/download/native-{source}/lib{name}-{api}-{target}{ext}", source = "83bb1a902f5d40a9", api = "1.6", sha256 = { linux-x86_64 = "869ba945e4e60ee666b2fb159fa691832b7c258f7096949de2de1194688aef52", linux-arm64 = "75878e663c44a50778b9f47e4330776e98777fbe8349a5a4271cb6d408fcff4a", macos-x86_64 = "8ae9d51d406d07996d38c04354e7484f2a28a82b206d56ff3e8ef17964cfd4d1", macos-arm64 = "e45f66de111a5a1a03845a82e9ae0f992689aa9d13cd8a32851ea98b988c062b", windows-x86_64 = "9a4014a7f8268c12dc36ee55d34565a53dce79de8ab629c9cf5e4bfb7c01bb96" } }
 optional = true
 linux = { system = "libdb_postgres.so" }
 macos = { system = "libdb_postgres.dylib" }

@@ -4,10 +4,11 @@ Database package for [Agentica](https://github.com/agentica-lang/agentica): one 
 MariaDB, and a small typed ORM on top. Each database goes through its system client library by the C FFI; SQLite and
 PostgreSQL also have a native driver (a statement cache, many rows per call), the default; MySQL's runs on Linux.
 
-agentica-db 0.16.1 needs Agentica 0.40.0 or later (0.13.0 needs 0.31.0, 0.9.0 needs 0.30.0). Where a program that imports its SQLite,
+agentica-db 0.16.2 needs Agentica 0.40.0 or later (0.13.0 needs 0.31.0, 0.9.0 needs 0.30.0). Where a program that imports its SQLite,
 PostgreSQL or MySQL driver first runs or is compiled, Agentica builds the native module of each driver the program
 imports into its package cache with the C compiler (`cc`, or `CC`; on Debian `gcc` and `libc6-dev`). Without a
-compiler it prints a warning and the program runs the FFI drivers.
+compiler it prints a warning and the program runs the FFI drivers. The PostgreSQL module comes prebuilt:
+`agentica install` downloads it, and no compiler is needed for it.
 Documentation: https://www.agentica-lang.com/agentica-db/
 
 ## Install
@@ -16,10 +17,10 @@ In your `agentica.toml`:
 
 ```toml
 [dependencies]
-db = { git = "https://github.com/agentica-lang/agentica-db", tag = "0.16.1" }
+db = { git = "https://github.com/agentica-lang/agentica-db", tag = "0.16.2" }
 ```
 
-Or run `agentica add db https://github.com/agentica-lang/agentica-db --tag 0.16.1`, which writes that line,
+Or run `agentica add db https://github.com/agentica-lang/agentica-db --tag 0.16.2`, which writes that line,
 `agentica.lock` and `deps/db/`. After you write or edit the dependencies by hand, run `agentica update`;
 `agentica install` puts back `deps/` from the `agentica.lock` you have, as in a fresh clone.
 
