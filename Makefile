@@ -2,9 +2,9 @@
 
 DART_SASS ?= $(HOME)/.local/opt/dart-sass
 
-# The paths of the package that hold .agc files: the modules at the root and the folders (not properties/, site/ or
-# tools/).
-DB_PATHS = *.agc sqlite postgres mysql support orm examples specs test
+# The paths of the package that hold .agc files: the modules at the root and the folders (not properties/ or
+# site/).
+DB_PATHS = *.agc sqlite postgres mysql support orm examples specs test tools
 
 .PHONY: check fmt-check site site-serve site-sass site-samples
 

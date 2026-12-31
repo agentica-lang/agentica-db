@@ -1,0 +1,143 @@
+name: Sanitizers
+
+# The native PostgreSQL driver (native/db_postgres.c) under AddressSanitizer with UndefinedBehaviorSanitizer and the leak
+# check, and under ThreadSanitizer: a memory error in it ends the whole process of a program. Agentica itself is built
+# with the same sanitizer (its SANITIZE=1 and TSAN=1 modes, which have no garbage collector), and builds the module with
+# tools/sanitizer/cc.sh. The first step proves that the setup sees errors: it puts some in a copy of the driver, one at a
+# time, and fails when a run on the copy reports none.
+on:
+  pull_request:
+    paths:
+      - 'native/**'
+      - 'postgres/**'
+      - 'postgres.agc'
+      - 'tools/postgres_stress.agc'
+      - 'tools/sanitizer/**'
+      - '.github/workflows/sanitizers.yml'
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: The seed of the stress (a random one when empty)
+        default: ''
+
+permissions:
+  contents: read
+
+env:
+  # The commit of ci.yml.
+  AGENTICA_COMMIT: d54761ab3d46bfb7a23473c4de1351c692240688
+
+jobs:
+  postgres:
+    name: postgres (${{ matrix.sanitizer }})
+    # The system that the CI of Agentica builds these two modes on.
+    runs-on: ubuntu-24.04
+    # A run that builds Agentica (the first of a commit) takes most of it.
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sanitizer: address
+            mode: SANITIZE=1
+            build: build/vm/sanitize
+          - sanitizer: thread
+            mode: TSAN=1
+            build: build/vm/tsan
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: pw
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      # libpq of the repository of PostgreSQL: the driver sends a cancel with the functions of libpq 17, which the
+      # system's 16 does not have (the test job of ci.yml runs on that one).
+      - name: Install clang, libpq and what Agentica links
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang llvm libssl-dev zlib1g-dev pkg-config postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y libpq5
+          dpkg -s libpq5 | grep '^Version'
+          nm -D /usr/lib/x86_64-linux-gnu/libpq.so.5 | grep PQcancelCreate
+
+      - name: Restore Agentica with the sanitizer
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: .tools/sanitizer
+          key: agentica-${{ matrix.sanitizer }}-${{ runner.os }}-${{ runner.arch }}-${{ env.AGENTICA_COMMIT }}
+
+      - name: Check out Agentica
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: agentica-lang/agentica
+          ref: ${{ env.AGENTICA_COMMIT }}
+          path: .tools/agentica-src
+          submodules: true
+
+      # The release build makes the front end, whose bytes are the same in every mode; `-o` keeps make from making it
+      # again with the slow binary of the mode.
+      - name: Build Agentica with the sanitizer
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          MODE: ${{ matrix.mode }}
+          BUILD: ${{ matrix.build }}
+        run: |
+          make -C .tools/agentica-src -j4 AGENTICA_GC=vendored
+          stages=()
+          for stage in stage2 runner steps launcher; do stages+=(-o "build/stage/$stage.agcb"); done
+          make -C .tools/agentica-src -j4 "$MODE" "${stages[@]}" "$BUILD/agentica"
+          mkdir -p .tools/sanitizer
+          cp ".tools/agentica-src/$BUILD/agentica" .tools/agentica-src/vm/tools/tsan.supp .tools/sanitizer/
+          rm -rf .tools/agentica-src
+
+      - name: Turn on TLS in the server
+        env:
+          SERVER: ${{ job.services.postgres.id }}
+        run: |
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost \
+            -keyout "$RUNNER_TEMP/server.key" -out "$RUNNER_TEMP/server.crt"
+          for file in server.key server.crt; do
+            docker cp "$RUNNER_TEMP/$file" "$SERVER:/var/lib/postgresql/$file"
+            docker exec -u root "$SERVER" chown postgres "/var/lib/postgresql/$file"
+            docker exec -u root "$SERVER" chmod 600 "/var/lib/postgresql/$file"
+          done
+          docker exec "$SERVER" psql -U postgres -v ON_ERROR_STOP=1 \
+            -c "alter system set ssl_cert_file = '/var/lib/postgresql/server.crt'" \
+            -c "alter system set ssl_key_file = '/var/lib/postgresql/server.key'" \
+            -c "alter system set ssl = on" -c "select pg_reload_conf()"
+
+      - name: Set the environment of the runs
+        id: ready
+        run: |
+          {
+            echo "AGENTICA=$GITHUB_WORKSPACE/.tools/sanitizer/agentica"
+            echo "AGENTICA_TSAN_SUPP=$GITHUB_WORKSPACE/.tools/sanitizer/tsan.supp"
+            echo "AGENTICA_DB_POSTGRES_URL=postgres://postgres:pw@127.0.0.1:5432/postgres?sslmode=disable"
+            echo "AGENTICA_DB_POSTGRES_TLS_URL=postgres://postgres:pw@127.0.0.1:5432/postgres?sslmode=require"
+          } >> "$GITHUB_ENV"
+
+      - name: The sanitizer reports the errors put in a copy
+        run: tools/sanitizer/run.sh ${{ matrix.sanitizer }} control
+
+      # The seed is in the first line of its output.
+      - name: Stress
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        env:
+          STRESS_SEED: ${{ inputs.seed }}
+        run: tools/sanitizer/run.sh ${{ matrix.sanitizer }} stress
+
+      - name: Scenarios
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: tools/sanitizer/run.sh ${{ matrix.sanitizer }} scenarios

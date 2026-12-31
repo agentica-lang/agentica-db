@@ -1,0 +1,2 @@
+# An Agentica built with AddressSanitizer has no garbage collector: its values are never freed.
+leak:agc_alloc

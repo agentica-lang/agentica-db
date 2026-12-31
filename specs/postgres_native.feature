@@ -251,6 +251,7 @@ Feature: PostgreSQL native driver
   # Copying big parameters, or turning a big row into values, takes long for a short call on the scheduler: past
   # 256 KiB the call is made on the compute pool. The list is 40 MB, and the row of the second query 30 MB (libpq still
   # reads that one from the socket in short calls, about a millisecond per MB, hence the wider bound).
+  @timing
   Scenario: Big parameters and rows are copied on the compute pool on postgres
     Given the environment variable "AGENTICA_SCHEDULERS" is "1"
     And a "postgres" database
