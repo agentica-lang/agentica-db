@@ -885,25 +885,19 @@ enum { PUMP_RESULT, PUMP_END, PUMP_READ, PUMP_WRITE, PUMP_LOST };
 /* Moves the query on without waiting: flushes what libpq has to send, reads what has come, leaves a COPY that a
    statement started, and gives the next result (*RES, PUMP_RESULT), the end of the query's results (PUMP_END), what
    to wait for (PUMP_READ, PUMP_WRITE), or a lost connection (PUMP_LOST, with the failure in CUR). PQgetResult is
-   called only when PQisBusy says that it will not wait. */
+   called only when PQisBusy says that it will not wait. The socket is read only when what has come before is not
+   enough, and a socket that fails is no failure while there is something to read from before: a server that ends the
+   connection after an answer (a COMMIT, or the reason of the end) has given that answer. */
 static int pump(conn *c, query *cur, PGresult **res) {
   *res = NULL;
+  bool fresh = false, broken = false;
   for (;;) {
     if (c->flushing) {
-      int sent = pq.flush(c->pg);
-      if (sent < 0) {
-        fail_conn(cur, c);
-        return PUMP_LOST;
-      }
-      if (sent > 0) {
-        /* The server may wait for this side to read before it reads more: take in what has come meanwhile. */
-        if (!pq.consume_input(c->pg)) {
-          fail_conn(cur, c);
-          return PUMP_LOST;
-        }
-        return PUMP_WRITE;
-      }
+      int left = pq.flush(c->pg);
+      /* The server may wait for this side to read before it reads more: take in what has come meanwhile. */
+      if (left > 0 && pq.consume_input(c->pg)) return PUMP_WRITE;
       c->flushing = false;
+      if (left != 0) fresh = broken = true;
     }
     if (c->copy == COPY_IN) {
       int ended = pq.put_copy_end(c->pg, "COPY is not supported");
@@ -916,23 +910,34 @@ static int pump(conn *c, query *cur, PGresult **res) {
       c->flushing = true;
       continue;
     }
-    if (!pq.consume_input(c->pg)) {
-      fail_conn(cur, c);
-      return PUMP_LOST;
-    }
+    bool waiting;
     if (c->copy == COPY_OUT) {
       char *data = NULL;
       int got = pq.get_copy_data(c->pg, &data, 1);
       if (data) pq.freemem(data);
       if (got > 0) continue;
-      if (got == 0) return PUMP_READ;
       if (got == -2) {
         fail_conn(cur, c);
         return PUMP_LOST;
       }
-      c->copy = COPY_NONE;
+      waiting = got == 0;
+      if (!waiting) {
+        c->copy = COPY_NONE;
+        continue;
+      }
+    } else {
+      waiting = pq.is_busy(c->pg);
     }
-    if (pq.is_busy(c->pg)) return pq.status(c->pg) == CONNECTION_BAD ? (fail_conn(cur, c), PUMP_LOST) : PUMP_READ;
+    if (waiting) {
+      if (broken || (fresh && pq.status(c->pg) == CONNECTION_BAD)) {
+        fail_conn(cur, c);
+        return PUMP_LOST;
+      }
+      if (fresh) return PUMP_READ;
+      broken = !pq.consume_input(c->pg);
+      fresh = true;
+      continue;
+    }
     PGresult *r = pq.get_result(c->pg);
     if (!r) return PUMP_END;
     int status = pq.result_status(r);

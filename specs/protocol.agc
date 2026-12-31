@@ -205,6 +205,12 @@ struct CloseBesideQueries
   close_after_ms: Int
 end
 
+## Executes `first` and `second` through a proxy that closes the connection once it has passed on the answer to `second`.
+struct ExecuteThenCut
+  first: String
+  second: String
+end
+
 struct StatementCache
 end
 
@@ -512,6 +518,7 @@ enum Request
   QueryEach(QueryEach)
   CacheBesideBig(CacheBesideBig)
   CloseBesideQueries(CloseBesideQueries)
+  ExecuteThenCut(ExecuteThenCut)
   StatementCache(StatementCache)
   MysqlFlavor(MysqlFlavor)
   DriverNamed(DriverNamed)

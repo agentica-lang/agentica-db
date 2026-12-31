@@ -8,17 +8,18 @@ import BDD from "std/bdd"
 import Protocol from "protocol"
 import {
   Request, Expectation, OrmDecodeTagged, CacheBesideBig, CancelBesideLong, CancelTask, Close, CloseBesideQueries,
-  DriverNamed, Execute, ExecuteBesideWaiting, ExecuteFresh, ExecuteInTask, ExecuteWaiting, ExecuteWithin, ExpectCount,
-  ExpectExact, ExpectHides, ExpectKind, ExpectLast, ExpectMentions, ExpectOk, ExpectPrefix, ExpectRows, ExpectTimeout,
-  Fallbacks, FileSize, FloatOracle, Healthy, InTransaction, KeepRunning, LeaveOpen, MigrateRun, MysqlFlavor,
-  NoneRunning, NotHealthy, NotInTransaction, OnOther, Open, OpenUrl, OpenWhileLocked, OrmBuilder, OrmCheck, OrmDecode,
-  OrmDelete, OrmDeleteTyped, OrmFind, OrmInsert, OrmInsertPartial, OrmMarker, OrmPartialQuery, OrmPatch, OrmQuery,
-  OrmQueryAs, OrmUpdate, OrmUpdatePartial, PoolCancelHolder, PoolClose, PoolCloseConnection, PoolCommits, PoolCrash,
-  PoolExecute, PoolFallbacks, PoolHold, PoolNestedTransaction, PoolQuery, PoolQueryWhileHeld, PoolRepeat, PoolRunsIn,
-  PoolScript, PoolShortCalls, PoolShortCallsAtMost, PoolStart, PoolTransaction, PoolTurnAfter, PoolWriteWithin,
-  PoolWritersInTurn, PoolWritersReaders, Query, QueryBesideLong, QueryBigJson, QueryEach, QueryInNewTask,
-  QueryJsonList, QueryTogether, QueryUntilCommit, QueryWhileLocked, QueryWithin, ReadOnly, RoundTrips, ShortCalls,
-  StatementCache, Transaction, TransactionWhileLocked, Writable, WriteTogether, WriteWhileBlocked,
+  ExecuteThenCut, DriverNamed, Execute, ExecuteBesideWaiting, ExecuteFresh, ExecuteInTask, ExecuteWaiting,
+  ExecuteWithin, ExpectCount, ExpectExact, ExpectHides, ExpectKind, ExpectLast, ExpectMentions, ExpectOk, ExpectPrefix,
+  ExpectRows, ExpectTimeout, Fallbacks, FileSize, FloatOracle, Healthy, InTransaction, KeepRunning, LeaveOpen,
+  MigrateRun, MysqlFlavor, NoneRunning, NotHealthy, NotInTransaction, OnOther, Open, OpenUrl, OpenWhileLocked,
+  OrmBuilder, OrmCheck, OrmDecode, OrmDelete, OrmDeleteTyped, OrmFind, OrmInsert, OrmInsertPartial, OrmMarker,
+  OrmPartialQuery, OrmPatch, OrmQuery, OrmQueryAs, OrmUpdate, OrmUpdatePartial, PoolCancelHolder, PoolClose,
+  PoolCloseConnection, PoolCommits, PoolCrash, PoolExecute, PoolFallbacks, PoolHold, PoolNestedTransaction, PoolQuery,
+  PoolQueryWhileHeld, PoolRepeat, PoolRunsIn, PoolScript, PoolShortCalls, PoolShortCallsAtMost, PoolStart,
+  PoolTransaction, PoolTurnAfter, PoolWriteWithin, PoolWritersInTurn, PoolWritersReaders, Query, QueryBesideLong,
+  QueryBigJson, QueryEach, QueryInNewTask, QueryJsonList, QueryTogether, QueryUntilCommit, QueryWhileLocked,
+  QueryWithin, ReadOnly, RoundTrips, ShortCalls, StatementCache, Transaction, TransactionWhileLocked, Writable,
+  WriteTogether, WriteWhileBlocked,
 } from "protocol"
 
 private
@@ -284,6 +285,9 @@ def main() -> Void
         ctx,
         Request.CloseBesideQueries(CloseBesideQueries(first: args[0], second: args[1], close_after_ms: args[2].to_i!)),
       )
+    end,
+    BDD.step("I execute {string} and {string}, and the server hangs up right after its last answer") do |ctx, args|
+      send(ctx, Request.ExecuteThenCut(ExecuteThenCut(first: args[0], second: args[1])))
     end,
     text_step("I read people with {string}") do |text| Request.OrmQuery(OrmQuery(sql: text)) end,
     BDD.step("I read people with {string} and:") do |ctx, args|

@@ -2,6 +2,12 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- The native PostgreSQL driver reported a statement as failed (`server closed the connection unexpectedly`) when the server ended the connection right after the whole answer had come, a confirmed `COMMIT` included. It now gives the answer, and the reason that the server sent before it ended a connection (`57P01`).
+
 ## [0.16.1] - 2026-12-20
 
 Needs Agentica 0.40.0 or later (`agentica = "0.40.0"` in `agentica.toml`); CI runs it on Agentica 0.46.0.

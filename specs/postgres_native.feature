@@ -211,6 +211,14 @@ Feature: PostgreSQL native driver
     When a task executes "select pg_sleep(0.3)", another executes "select 1", and I close the connection after 100 ms
     Then it fails with exactly "postgres error: the connection is closed"
 
+  # The answer of a COMMIT has come whole when the connection ends: the transaction is committed, so the call says so.
+  # With one scheduler, the end has come too when the driver reads the answer.
+  Scenario: A COMMIT that the server confirmed before it hung up is a success on postgres
+    Given the environment variable "AGENTICA_SCHEDULERS" is "1"
+    And a "postgres" database
+    When I execute "begin" and "commit", and the server hangs up right after its last answer
+    Then the changed row count is 0
+
   # A DEALLOCATE ALL drops the statements that wait to be deallocated too: the next batch of DEALLOCATEs does not
   # name them, so it does not fail at the first and leave the rest on the server. Of the 36 statements after it (the
   # count too), 34 went out of the cache of 2: 32 were deallocated, and the server holds the 2 that wait and the 2
