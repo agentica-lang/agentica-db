@@ -87,9 +87,9 @@ of it, change the tag in both manifests and run `agentica update pool` in both f
   waits (no lock that a call holds, no socket I/O that can block).
 - Run these at the root (`agentica test` finds `specs/steps.agc` by itself). `agentica install` first (it writes the
   pool package of the lock into `deps/`, gitignored). `make check` runs it and `agentica check *.agc sqlite postgres
-  mysql support orm examples specs test`, which is every `.agc` file of the package. `make fmt-check` (as CI) runs
-  `agentica fmt --check` on the same paths (`agentica fmt` fixes them), then `agentica test`: the features of `specs/`
-  and the unit tests of `test/` (not `properties/`).
+  mysql support orm examples specs test tools`, which is every `.agc` file of the package. `make fmt-check` (as CI)
+  runs `agentica fmt --check` on the same paths (`agentica fmt` fixes them), then `agentica test`: the features of
+  `specs/` and the unit tests of `test/` (not `properties/`).
   SQLite needs no server. `--only TEXT` keeps the scenarios and tests whose name contains `TEXT`. CI runs
   `agentica test --jobs 4` (four scenarios at once, also of one file), so a scenario must not share a path, a port or a
   table with another: `[SCRATCH]` is a folder of its own for each scenario, and a scenario on a server names its own

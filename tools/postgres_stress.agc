@@ -1,4 +1,4 @@
-## A stress of the PostgreSQL driver for the sanitizer job (tools/sanitize-postgres.sh): four connections with two
+## A stress of the PostgreSQL driver for the sanitizer job (tools/sanitizer/run.sh): four connections with two
 ## tasks each run statements for a while, with cancels, timeouts, connections that the server or this side ends, tables
 ## that change under cached statements, and results and parameters over the caps of a short call. A statement may fail,
 ## but an answer must be the one of its own statement, a statement that has to fail must not succeed, and a connection

@@ -1,16 +1,20 @@
 name: Sanitizers
 
-# The native PostgreSQL driver (native/db_postgres.c) under AddressSanitizer with UndefinedBehaviorSanitizer and the leak
-# check, and under ThreadSanitizer: a memory error in it ends the whole process of a program. Agentica itself is built
-# with the same sanitizer (its SANITIZE=1 and TSAN=1 modes, which have no garbage collector), and builds the module with
-# tools/sanitizer/cc.sh. The first step proves that the setup sees errors: it puts some in a copy of the driver, one at a
-# time, and fails when a run on the copy reports none.
+# The native PostgreSQL driver (native/db_postgres.c) under AddressSanitizer with UndefinedBehaviorSanitizer and the
+# leak check, and under ThreadSanitizer: a memory error in it ends the whole process of a program. Agentica itself is
+# built with the same sanitizer (its SANITIZE=1 and TSAN=1 modes, which have no garbage collector), and builds the
+# module with tools/sanitizer/cc.sh. The first step proves that the setup sees errors: it puts some in a copy of the
+# driver, one at a time, and fails when a run on the copy reports none.
 on:
   pull_request:
     paths:
       - 'native/**'
       - 'postgres/**'
       - 'postgres.agc'
+      - 'support/**'
+      - 'agentica.toml'
+      - 'specs/postgres*.feature'
+      - 'specs/driver.agc'
       - 'tools/postgres_stress.agc'
       - 'tools/sanitizer/**'
       - '.github/workflows/sanitizers.yml'

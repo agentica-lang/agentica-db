@@ -109,7 +109,8 @@ case "$what" in
   stress)
     status=0
     sanitized "$work/logs" timeout 600 agentica --seed "${STRESS_SEED:-$RANDOM}" tools/postgres_stress.agc \
-      "$AGENTICA_DB_POSTGRES_URL" "${STRESS_MS:-30000}" ${AGENTICA_DB_POSTGRES_TLS_URL:+"$AGENTICA_DB_POSTGRES_TLS_URL"} \
+      "$AGENTICA_DB_POSTGRES_URL" "${STRESS_MS:-30000}" \
+      ${AGENTICA_DB_POSTGRES_TLS_URL:+"$AGENTICA_DB_POSTGRES_TLS_URL"} \
       || status=$?
     clean "$work/logs" || status=1
     exit "$status"
