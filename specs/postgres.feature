@@ -268,6 +268,11 @@ Feature: PostgreSQL
       | v     |
       | Int 1 |
 
+  Scenario: Queries cancelled while their parameters are read do not end the program on postgres
+    Given a "postgres" database
+    When I cancel 40 queries while they send 60000000 characters
+    Then it succeeds
+
   # A task that is cancelled in a call with its own limit cannot put the limit of the connection back: the next call does.
   Scenario: A cancelled call with a timeout does not leave its limit on postgres
     Given a "postgres" database

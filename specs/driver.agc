@@ -88,6 +88,7 @@ CACHE_READS = 200
 QUEUE_START_MS = 20
 PROXY_BYTES = 65_536
 CLOSE_TASKS = 4
+CANCEL_STEP_MS = 3
 CLOSE_AFTER_MS = 3
 # The time a holder needs to take the connection of the pool before the step asks for one too.
 HOLD_START_MS = 150
@@ -395,6 +396,7 @@ def act(state: State, req: Request) -> Handled
     Request.CacheBesideBig(a) -> reply_ok(cache_beside_big(state, a))
     Request.CloseBesideQueries(a) -> reply_ok(close_beside_queries(state, a))
     Request.QueryAllBig(a) -> reply_ok(query_all_big(state, a))
+    Request.CancelBigQueries(a) -> reply_ok(cancel_big_queries(state, a))
     Request.CloseUnderQueries(a) -> reply_ok(close_under_queries(state, a.times))
     Request.ExecuteThenCut(a) -> reply_ok(execute_then_cut(state, a))
     Request.QueryInNewTask(a) -> reply_ok(query_in_new_task(state, a.sql))
@@ -2144,6 +2146,24 @@ def query_all_big(state: State, req: Protocol.QueryAllBig) -> State
     count = req.sql.split("?").size - 1
     return recorded_rows(state, Db.query(conn, req.sql, List.repeat(Db.Value.Text("x" * req.size), count)))
   end
+end
+
+# The library may still read the parameters of a query when its task is cancelled: the program must live on.
+def cancel_big_queries(state: State, req: Protocol.CancelBigQueries) -> State
+  params = [Db.Value.Text("x" * req.size)]
+  for n in 1..req.times
+    case Db.open(expand(state, "[URL]"), drivers())
+      error(message) -> return failed(state, message.message)
+      ok(conn) ->
+        task = Task.spawn(&run_job, Job(conn: conn, sql: "select length(?::text)", params: params))
+        Task.sleep(n * CANCEL_STEP_MS)
+        Task.cancel(task)
+        _ = Task.await(task)
+        Db.close(conn)
+    end
+  end
+
+  recorded(state, Outcome.Done)
 end
 
 # Closes connections under tasks that query them: the outcome fails unless each task ended with the error of a closed

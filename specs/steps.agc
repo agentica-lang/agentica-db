@@ -8,12 +8,12 @@ import BDD from "std/bdd"
 import Protocol from "protocol"
 import {
   Request, Expectation, OrmDecodeTagged, CacheBesideBig, CancelBesideLong, CancelTask, Close, CloseBesideQueries,
-  QueryAllBig, CloseUnderQueries, ExecuteThenCut, DriverNamed, Execute, ExecuteBesideWaiting, ExecuteFresh,
-  ExecuteInTask, ExecuteWaiting, ExecuteWithin, ExpectCount, ExpectExact, ExpectHides, ExpectKind, ExpectLast,
-  ExpectMentions, ExpectOk, ExpectPrefix, ExpectRows, ExpectTimeout, Fallbacks, FileSize, FloatOracle, Healthy,
-  InTransaction, KeepRunning, LeaveOpen, MigrateRun, MysqlFlavor, NoneRunning, NotHealthy, NotInTransaction, OnOther,
-  Open, OpenUrl, OpenWhileLocked, OrmBuilder, OrmCheck, OrmDecode, OrmDelete, OrmDeleteTyped, OrmFind, OrmInsert,
-  OrmInsertPartial, OrmMarker, OrmPartialQuery, OrmPatch, OrmQuery, OrmQueryAs, OrmUpdate, OrmUpdatePartial,
+  QueryAllBig, CancelBigQueries, CloseUnderQueries, ExecuteThenCut, DriverNamed, Execute, ExecuteBesideWaiting,
+  ExecuteFresh, ExecuteInTask, ExecuteWaiting, ExecuteWithin, ExpectCount, ExpectExact, ExpectHides, ExpectKind,
+  ExpectLast, ExpectMentions, ExpectOk, ExpectPrefix, ExpectRows, ExpectTimeout, Fallbacks, FileSize, FloatOracle,
+  Healthy, InTransaction, KeepRunning, LeaveOpen, MigrateRun, MysqlFlavor, NoneRunning, NotHealthy, NotInTransaction,
+  OnOther, Open, OpenUrl, OpenWhileLocked, OrmBuilder, OrmCheck, OrmDecode, OrmDelete, OrmDeleteTyped, OrmFind,
+  OrmInsert, OrmInsertPartial, OrmMarker, OrmPartialQuery, OrmPatch, OrmQuery, OrmQueryAs, OrmUpdate, OrmUpdatePartial,
   PoolCancelHolder, PoolClose, PoolCloseConnection, PoolCommits, PoolCrash, PoolExecute, PoolFallbacks, PoolHold,
   PoolNestedTransaction, PoolQuery, PoolQueryWhileHeld, PoolRepeat, PoolRunsIn, PoolScript, PoolShortCalls,
   PoolShortCallsAtMost, PoolStart, PoolTransaction, PoolTurnAfter, PoolWriteWithin, PoolWritersInTurn,
@@ -301,6 +301,9 @@ def main() -> Void
     end,
     BDD.step("I query {string} with a text of {int} characters for each placeholder") do |ctx, args|
       send(ctx, Request.QueryAllBig(QueryAllBig(sql: args[0], size: args[1].to_i!)))
+    end,
+    BDD.step("I cancel {int} queries while they send {int} characters") do |ctx, args|
+      send(ctx, Request.CancelBigQueries(CancelBigQueries(times: args[0].to_i!, size: args[1].to_i!)))
     end,
     BDD.step("I close a connection under 4 tasks that query it, {int} times") do |ctx, args|
       send(ctx, Request.CloseUnderQueries(CloseUnderQueries(times: args[0].to_i!)))

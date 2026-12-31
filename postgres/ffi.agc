@@ -175,18 +175,19 @@ def run(handle: Handle, sql: String, params: List[Value]) -> Result[C.Pointer]
 end
 
 # Parameters travel as text and the server infers their types from the sql. A NULL entry of the value array is
-# the SQL NULL. The value array goes away with its block, and the text buffers are freed right after the call, on
-# every path: nothing between the allocation and the free can return.
+# the SQL NULL. The array and the texts it points to are one buffer: the call keeps the buffer it takes until libpq
+# returns, also when its task is cancelled, but it does not know of a buffer that the array alone points to.
 def exec_params(conn: Handle, sql: String, params: List[Value]) -> C.Pointer
   null = Native.null()
-  res: C.Pointer = Native.memory_pointer(max_one(params.size) * POINTER_SIZE) do |values|
-    owned = fill_values(values, params)
-    sent = pq_exec_params(conn, sql, params.size, null, values, null, null, RESULT_AS_TEXT)
-    for buffer in owned
-      Native.free(buffer)
-    end
+  texts = params.map(&text_of)
+  size = max_one(params.size) * POINTER_SIZE
+  for text in texts
+    size += text.unwrap_or("").bytesize + 1
+  end
 
-    sent
+  res: C.Pointer = Native.memory_pointer(size) do |values|
+    fill_values(values, texts)
+    pq_exec_params(conn, sql, params.size, null, values, null, null, RESULT_AS_TEXT)
   end
 
   res
@@ -198,30 +199,32 @@ def max_one(count: Int) -> Int
   count
 end
 
-def fill_values(values: C.Pointer, params: List[Value]) -> List[C.Pointer]
-  owned: List[C.Pointer] = []
+def fill_values(values: C.Pointer, texts: List[Optional[String]]) -> Void
+  at = max_one(texts.size) * POINTER_SIZE
   index = 0
-  for param in params
-    case param
-      Value.Null -> Native.put_pointer(values, index * POINTER_SIZE, Native.null())
-      Value.Int(n) -> owned = owned.push(put_text(values, index, n.to_s))
-      Value.Float(x) -> owned = owned.push(put_text(values, index, float_text(x)))
-      Value.Text(text) -> owned = owned.push(put_text(values, index, text))
-      Value.Blob(bytes) -> owned = owned.push(put_text(values, index, bytea_text(bytes)))
-      Value.Bool(flag) -> owned = owned.push(put_text(values, index, bool_text(flag)))
+  for found in texts
+    case found
+      none -> Native.put_pointer(values, index * POINTER_SIZE, Native.null())
+      some(text) ->
+        Native.put_string(values, at, text)
+        Native.put_pointer(values, index * POINTER_SIZE, Native.offset(values, at))
+        at += text.bytesize + 1
     end
 
     index += 1
   end
-
-  owned
 end
 
-def put_text(values: C.Pointer, index: Int, text: String) -> C.Pointer
-  buffer = Native.memory_pointer(text.bytesize + 1)
-  Native.put_string(buffer, 0, text)
-  Native.put_pointer(values, index * POINTER_SIZE, buffer)
-  buffer
+# The text form of a parameter; none for the SQL NULL.
+def text_of(param: Value) -> Optional[String]
+  case param
+    Value.Null -> none
+    Value.Int(n) -> some(n.to_s)
+    Value.Float(x) -> some(float_text(x))
+    Value.Text(text) -> some(text)
+    Value.Blob(bytes) -> some(bytea_text(bytes))
+    Value.Bool(flag) -> some(bool_text(flag))
+  end
 end
 
 def bool_text(flag: Bool) -> String

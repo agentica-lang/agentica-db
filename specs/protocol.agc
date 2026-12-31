@@ -213,6 +213,12 @@ struct QueryAllBig
   size: Int
 end
 
+## Cancels a query with a parameter of `size` characters `times` times, each on a connection of its own and a little later.
+struct CancelBigQueries
+  times: Int
+  size: Int
+end
+
 ## Closes a new connection `times` times, each under four tasks that query it.
 struct CloseUnderQueries
   times: Int
@@ -532,6 +538,7 @@ enum Request
   CacheBesideBig(CacheBesideBig)
   CloseBesideQueries(CloseBesideQueries)
   QueryAllBig(QueryAllBig)
+  CancelBigQueries(CancelBigQueries)
   CloseUnderQueries(CloseUnderQueries)
   ExecuteThenCut(ExecuteThenCut)
   StatementCache(StatementCache)
