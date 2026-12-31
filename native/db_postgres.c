@@ -38,10 +38,12 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include <dlfcn.h>
+#include <poll.h>
 #include <pthread.h>
 #include <sys/socket.h>
 #endif
 
+#include <errno.h>
 #include <inttypes.h>
 #include <limits.h>
 #include <math.h>
@@ -77,6 +79,8 @@ enum {
   PG_DIAG_SOURCE_FUNCTION = 'R',
   PGRES_POLLING_FAILED = 0,
   PGRES_POLLING_OK = 3,
+  PGRES_POLLING_READING = 1,
+  PGRES_POLLING_WRITING = 2,
 };
 
 /* The type oids of pg_type.h that have a Value variant; every other type comes back as text. */
@@ -136,6 +140,7 @@ typedef struct {
   PGcancelConn *(*create)(PGconn *);
   int (*start)(PGcancelConn *);
   int (*poll)(PGcancelConn *);
+  int (*socket)(const PGcancelConn *);
   void (*finish)(PGcancelConn *);
 } pq_cancel_api;
 
@@ -302,13 +307,14 @@ static bool load_symbols(void) {
     /* POSIX and Windows give a function's address as an object pointer; every field is a function pointer. */
     memcpy((char *)&pq + SYMBOLS[i].offset, &p, sizeof p);
   }
-  /* All four or none: a library without them sends the cancel with PQcancel. */
+  /* All five or none: a library without them sends the cancel with PQcancel. */
   void *create = symbol("PQcancelCreate"), *start = symbol("PQcancelStart"), *poll = symbol("PQcancelPoll"),
-       *finish = symbol("PQcancelFinish");
-  if (create && start && poll && finish) {
+       *socket = symbol("PQcancelSocket"), *finish = symbol("PQcancelFinish");
+  if (create && start && poll && socket && finish) {
     memcpy(&pq_cancel.create, &create, sizeof create);
     memcpy(&pq_cancel.start, &start, sizeof start);
     memcpy(&pq_cancel.poll, &poll, sizeof poll);
+    memcpy(&pq_cancel.socket, &socket, sizeof socket);
     memcpy(&pq_cancel.finish, &finish, sizeof finish);
   }
   return true;
@@ -1458,21 +1464,43 @@ static an_term fn_left(an_env *env, int argc, const an_term *argv) {
   return an_bool(env, left);
 }
 
+/* Waits until the cancel connection can go on as its last PQcancelPoll said (STATE), at most MS milliseconds; false when
+   it cannot. PQcancelPoll must not be called before: libpq then waits for the socket itself, with no limit. */
+static bool cancel_ready(PGcancelConn *cc, int state, int ms) {
+#if defined(_WIN32)
+  /* The module links no Winsock: turns of a short sleep. */
+  (void)cc;
+  (void)state;
+  (void)ms;
+  sleep_ms(1);
+  return true;
+#else
+  struct pollfd one = {.fd = pq_cancel.socket(cc), .events = state == PGRES_POLLING_READING ? POLLIN : POLLOUT};
+  uint64_t end = now_ms() + (uint64_t)ms;
+  int ready;
+  /* The collector stops threads with signals. */
+  while ((ready = poll(&one, 1, ms)) < 0 && errno == EINTR) {
+    uint64_t now = now_ms();
+    ms = now < end ? (int)(end - now) : 0;
+  }
+  return ready > 0;
+#endif
+}
+
 /* Sends the cancel request with libpq 17's PQcancelStart and PQcancelPoll, and gives up after CANCEL_WAIT_MS: a
-   server that does not answer would hold a thread of the compute pool. It polls every millisecond instead of waiting
-   on the socket, which keeps it the same on every system; it runs only after a task was cancelled in a query. */
+   server that does not answer would hold a thread of the compute pool. */
 #define CANCEL_WAIT_MS 5000
 
 static void cancel_polled(PGconn *pg) {
   PGcancelConn *cc = pq_cancel.create(pg);
   if (!cc) return;
   if (pq_cancel.start(cc)) {
-    /* The count of turns bounds the loop too, should the clock fail: each turn sleeps at least a millisecond. */
-    uint64_t started = now_ms();
-    for (int turn = 0; turn < CANCEL_WAIT_MS && now_ms() - started < CANCEL_WAIT_MS; turn++) {
-      int state = pq_cancel.poll(cc);
-      if (state == PGRES_POLLING_OK || state == PGRES_POLLING_FAILED) break;
-      sleep_ms(1);
+    uint64_t started = now_ms(), spent = 0;
+    int state = PGRES_POLLING_WRITING;
+    while (state != PGRES_POLLING_OK && state != PGRES_POLLING_FAILED && spent < CANCEL_WAIT_MS &&
+           cancel_ready(cc, state, (int)(CANCEL_WAIT_MS - spent))) {
+      state = pq_cancel.poll(cc);
+      spent = now_ms() - started;
     }
   }
   pq_cancel.finish(cc);
