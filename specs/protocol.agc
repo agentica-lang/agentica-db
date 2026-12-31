@@ -180,7 +180,8 @@ struct QueryJsonList
 end
 
 ## Runs `sql` in a task that is cancelled after `cancel_after_ms`, with a text of `size` characters as its parameter
-## when that is not 0, and with its own `timeout_ms` when that is not -1. With a `query`, its rows follow, unless they took `limit_ms` or more.
+## when that is not 0, and with its own `timeout_ms` when that is not -1. A `beside` runs on another connection from
+## before the task to after it. With a `query`, its rows follow, unless they took `limit_ms` or more.
 struct CancelTask
   sql: String
   cancel_after_ms: Int
@@ -188,6 +189,7 @@ struct CancelTask
   limit_ms: Int = 0
   size: Int = 0
   timeout_ms: Int = -1
+  beside: String = ""
 end
 
 struct QueryEach
@@ -213,7 +215,8 @@ struct QueryAllBig
   size: Int
 end
 
-## Cancels a query with a parameter of `size` characters `times` times, each on a connection of its own and a little later.
+## Cancels a query with a parameter of `size` characters `times` times, each on a connection of its own and a little
+## later.
 struct CancelBigQueries
   times: Int
   size: Int
@@ -224,7 +227,8 @@ struct CloseUnderQueries
   times: Int
 end
 
-## Executes `first` and `second` through a proxy that closes the connection once it has passed on the answer to `second`.
+## Executes `first` and `second` through a proxy that closes the connection once it has passed on the answer to
+## `second`.
 struct ExecuteThenCut
   first: String
   second: String

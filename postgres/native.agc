@@ -28,8 +28,8 @@ struct CacheStats
   evictions: Int
 end
 
-## A connection of the module, the mutex that keeps its queries apart, the one that keeps its closes apart, and the caps
-## of a call.
+## A connection of the module, the mutex that keeps its queries apart, the one that keeps its closes apart, and the
+## caps of a call.
 struct Session
   conn: Conn
   lock: Native.Mutex
@@ -85,7 +85,8 @@ end
 def closed?(session: Session) -> Bool = Native.closed?(session.conn)
 
 ## Asks the server to stop the query that a cancelled task left on the connection (a cancel request, on the compute
-## pool). Nothing when no query was left, the connection is closed or a compute call of a cancelled task still holds it.
+## pool). Nothing when no query was left, the connection is closed or a compute call of a cancelled task still holds
+## it.
 def interrupt(session: Session) -> Void
   session.lock.synchronize do
     if not Native.closed?(session.conn)

@@ -186,6 +186,20 @@ Feature: PostgreSQL native driver
       | 90  |
       | 120 |
 
+  # Without the cache the sql and its parameter go together: the server waits for the lock with the sql alone read, and
+  # the parameter cannot be sent whole.
+  Scenario: A statement cancelled while a lock keeps it from being sent does not wait for the lock on postgres
+    Given a "postgres" database
+    When I open "[URL]&statement_cache=0"
+    And I execute "drop table if exists agentica_db_drain_t"
+    And I execute "create table agentica_db_drain_t (n integer)"
+    And "do $$ begin lock table agentica_db_drain_t; perform pg_sleep(8); end $$" runs on another connection, a task that runs "select length(?::text) from agentica_db_drain_t" with 60000000 characters is cancelled after 300 ms, and "select 1 as v" takes under 4000 ms
+    Then the result is:
+      | v     |
+      | Int 1 |
+    When I execute "drop table agentica_db_drain_t"
+    Then the changed row count is 0
+
   # in_transaction? reads the end of the cancelled statement first: the cancel failed it, so the transaction failed.
   Scenario: A statement cancelled in a transaction leaves it failed on postgres
     Given a "postgres" database

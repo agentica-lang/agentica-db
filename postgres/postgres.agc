@@ -242,12 +242,12 @@ def limited[R](conn: Connection, timeout_ms: Int, sql: String, body: Fn[Result[R
     own = timeout_ms < 0 or timeout_ms == conn.timeout_ms
     return body.call() if own and not ATS.has_key?(conn.limits, LEFT)
 
-    controls = controls_transaction?(sql)
+    verb = verb_of(sql)
     if ATS.has_key?(conn.limits, LEFT)
-      restore_limit(conn, controls)
+      restore_limit(conn, verb)
     end
 
-    return body.call() if own or controls
+    return body.call() if own or TRANSACTION_VERBS.include?(verb)
 
     was_left = ATS.has_key?(conn.limits, LEFT)
     ATS.put(conn.limits, LEFT, true)
@@ -261,21 +261,22 @@ def limited[R](conn: Connection, timeout_ms: Int, sql: String, body: Fn[Result[R
   end
 end
 
-# In a transaction the put-back is undone by a rollback, so the limit still counts as left after it.
-def restore_limit(conn: Connection, controls: Bool) -> Void
+# In a transaction the put-back is undone by a rollback, so the limit still counts as left after it. A
+# failed transaction
+# takes no statement but its end, and SET TRANSACTION must be the first of one.
+def restore_limit(conn: Connection, verb: String) -> Void
   transaction = link_status(conn.link) % 16
-  open = transaction == PQTRANS_INTRANS or transaction == PQTRANS_INERROR
-  return if open and controls
+  return if transaction == PQTRANS_INERROR or (transaction == PQTRANS_INTRANS and verb == "set")
 
-  if put_back_statement_timeout(conn) and not open
+  if put_back_statement_timeout(conn) and transaction != PQTRANS_INTRANS
     ATS.delete(conn.limits, LEFT)
   end
 end
 
-def controls_transaction?(sql: String) -> Bool
+def verb_of(sql: String) -> String
   case PostgresSql.translate(sql)
-    error(_) -> false
-    ok(translated) -> TRANSACTION_VERBS.include?(translated.verb)
+    error(_) -> ""
+    ok(translated) -> translated.verb
   end
 end
 

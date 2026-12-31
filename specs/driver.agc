@@ -86,6 +86,8 @@ WRITER_WAITS_MS = 150
 CACHE_READS = 200
 # `close_beside_queries`: the time the first statement needs to start, so that the second waits for it.
 QUEUE_START_MS = 20
+# The time a statement on another connection needs to connect and take its lock.
+BESIDE_START_MS = 500
 PROXY_BYTES = 65_536
 CLOSE_TASKS = 4
 CANCEL_STEP_MS = 3
@@ -2069,6 +2071,11 @@ def cancel_task(state: State, req: Protocol.CancelTask) -> State
       params = [Db.Value.Text("x" * req.size)]
     end
 
+    if not req.beside.empty?
+      _ = Task.spawn(&fresh_query, Fresh(url: expand(state, "[URL]"), sql: Cells.expand(req.beside)))
+      Task.sleep(BESIDE_START_MS)
+    end
+
     job = Job(conn: conn, sql: Cells.expand(req.sql), params: params, timeout_ms: req.timeout_ms)
     task = Task.spawn(&run_job, job)
     Task.sleep(req.cancel_after_ms)
@@ -2211,7 +2218,10 @@ def cut_after(state: State, req: Protocol.ExecuteThenCut) -> Result[Int]
   listener = try TCP.listen("127.0.0.1", 0)
   last: ATS[String, Bool] = ATS.new()
   proxy = Task.spawn(&pass_on, Proxy(listener: listener, target: target, last: last))
-  url = expand(state, "[URL]").replace("@#{target}", "@127.0.0.1:#{TCP.local_port(listener)}")
+  direct = expand(state, "[URL]")
+  url = direct.replace("@#{target}", "@127.0.0.1:#{TCP.local_port(listener)}")
+  return error("the url does not lead to the proxy") if url == direct
+
   conn = try Db.open(url, drivers())
   _ = try Db.execute(conn, req.first, [])
   ATS.put(last, "next", true)

@@ -285,6 +285,13 @@ def main() -> Void
       job = CancelTask(sql: args[0], timeout_ms: args[1].to_i!, cancel_after_ms: args[2].to_i!)
       send(ctx, Request.CancelTask(job.with(query: args[3], limit_ms: args[4].to_i!)))
     end,
+    BDD.step(
+      "{string} runs on another connection, a task that runs {string} with {int} characters is cancelled " +
+      "after {int} ms, and {string} takes under {int} ms",
+    ) do |ctx, args|
+      job = CancelTask(beside: args[0], sql: args[1], size: args[2].to_i!, cancel_after_ms: args[3].to_i!)
+      send(ctx, Request.CancelTask(job.with(query: args[4], limit_ms: args[5].to_i!)))
+    end,
     BDD.step("I query {string} for each [N] from {int} to {int}") do |ctx, args|
       send(ctx, Request.QueryEach(QueryEach(sql: args[0], from: args[1].to_i!, to: args[2].to_i!)))
     end,

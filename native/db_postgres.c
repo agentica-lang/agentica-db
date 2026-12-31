@@ -1106,11 +1106,16 @@ static an_term failed_step(an_env *env, conn *c, query *cur) {
   return failed;
 }
 
-/* Whether to ask the server now to stop the query of a cancelled task (a compute call), once all of the query is sent. A
-   request that reaches the server before it has read the whole query does nothing, so it is made again while the query
-   runs, each time after twice as long (the adapter resumes at least once a second). */
+/* Whether to ask the server now to stop the query of a cancelled task (a compute call), GOT being what the pump waits
+   for. A request that reaches the server before it has read the whole query may do nothing, so the first one waits
+   until all is sent, or for CANCEL_AGAIN_MS (a lock can keep the server from reading the rest), and it is made again
+   while the query runs, each time after twice as long (the adapter resumes at least once a second). */
 #define CANCEL_AGAIN_MS 500
-static bool cancel_due(const query *cur) { return cur->cancels == 0 || now_ms() >= cur->cancel_at; }
+static bool cancel_due(query *cur, int got) {
+  if (cur->cancels == 0 && got == PUMP_READ) return true;
+  if (cur->cancel_at == 0) cur->cancel_at = now_ms() + CANCEL_AGAIN_MS;
+  return now_ms() >= cur->cancel_at;
+}
 
 static void cancel_made(query *cur) {
   cur->cancel_at = now_ms() + ((uint64_t)CANCEL_AGAIN_MS << (cur->cancels < 6 ? cur->cancels : 6));
@@ -1149,11 +1154,12 @@ static an_term advance(an_env *env, conn *c, query *cur, int64_t max_rows, int64
     PGresult *r;
     int got = pump(c, cur, &r);
     if (got == PUMP_READ || got == PUMP_WRITE) {
-      if (cur->phase == P_DRAIN && got == PUMP_READ && cancel_due(cur)) return step_state(env, c, S_CANCEL);
+      if (cur->phase == P_DRAIN && cancel_due(cur, got)) return step_state(env, c, S_CANCEL);
       return step_state(env, c, got == PUMP_READ ? S_READ : S_WRITE);
     }
     if (got == PUMP_LOST && pq.status(c->pg) == CONNECTION_OK) {
-      /* libpq failed (out of memory) and the connection did not: the query is still on it, for the next one to drain. */
+      /* libpq failed (out of memory) and the connection did not: the query is still on it, for the next one to
+         drain. */
       return failed_step(env, c, cur);
     }
     if (got == PUMP_LOST) {
@@ -1483,11 +1489,11 @@ static an_term fn_left(an_env *env, int argc, const an_term *argv) {
   return an_bool(env, left);
 }
 
-/* Waits until the cancel connection can go on as its last PQcancelPoll said (STATE), at most MS milliseconds; false when
-   it cannot. PQcancelPoll must not be called before: libpq then waits for the socket itself, with no limit. */
+/* Waits until the cancel connection can go on as its last PQcancelPoll said (STATE), at most MS milliseconds; false
+   when it cannot. PQcancelPoll must not be called before: libpq then waits for the socket itself, with no limit. */
 static bool cancel_ready(PGcancelConn *cc, int state, int ms) {
 #if defined(_WIN32)
-  /* The module links no Winsock: turns of a short sleep. */
+  /* The module links no Winsock: turns of a short sleep, so a server that does not answer can take longer here. */
   (void)cc;
   (void)state;
   (void)ms;
@@ -1525,10 +1531,10 @@ static void cancel_polled(PGconn *pg) {
   pq_cancel.finish(cc);
 }
 
-/* stop(conn): the first half of a close, made while another task may be in a query. That query ends at its next call with
-   the error of a closed connection, and its wait for the socket ends now, since the socket is shut down (not closed:
-   its number must not go to another connection while a task waits for it). The adapter then takes the mutex and
-   closes the resource. False when a call holds the connection: the adapter tries again. */
+/* stop(conn): the first half of a close, made while another task may be in a query. That query ends at its next call
+   with the error of a closed connection, and its wait for the socket ends now, since the socket is shut down (not
+   closed: its number must not go to another connection while a task waits for it). The adapter then takes the mutex
+   and closes the resource. False when a call holds the connection: the adapter tries again. */
 static an_term fn_stop(an_env *env, int argc, const an_term *argv) {
   (void)argc;
   conn *c = conn_of(env, argv[0]);
@@ -1549,16 +1555,16 @@ static an_term fn_stop(an_env *env, int argc, const an_term *argv) {
 
 /* cancel(conn): asks the server to stop the query that a cancelled task left on the connection (a new connection to
    the server, so on the compute pool). It does nothing when no query was left or another call holds the connection
-   (a compute call of a cancelled task), and fails silently: the drain then waits for the statement to end. Before libpq 17 it is
-   PQcancel, whose connect has no time limit of its own (the system's, about two minutes for a host that does not
-   answer); the server is one that this connection reached, so that is rare. */
+   (a compute call of a cancelled task), or when another task closes the connection, and fails silently: the drain then
+   asks again. Before libpq 17 it is PQcancel, whose connect has no time limit of its own (the system's, about two
+   minutes for a host that does not answer); the server is one that this connection reached, so that is rare. */
 static an_term fn_cancel(an_env *env, int argc, const an_term *argv) {
   char why[256];
   (void)argc;
   conn *c = conn_of(env, argv[0]);
   if (!c) return an_badarg(env, 0);
   if (!lock_try(&c->lock)) return an_void(env);
-  if (!c->inflight) {
+  if (!c->inflight || c->stopped) {
     lock_drop(&c->lock);
     return an_void(env);
   }
