@@ -1149,6 +1149,10 @@ static an_term advance(an_env *env, conn *c, query *cur, int64_t max_rows, int64
       if (cur->phase == P_DRAIN && got == PUMP_READ && cancel_due(cur)) return step_state(env, c, S_CANCEL);
       return step_state(env, c, got == PUMP_READ ? S_READ : S_WRITE);
     }
+    if (got == PUMP_LOST && pq.status(c->pg) == CONNECTION_OK) {
+      /* libpq failed (out of memory) and the connection did not: the query is still on it, for the next one to drain. */
+      return failed_step(env, c, cur);
+    }
     if (got == PUMP_LOST) {
       c->inflight = false;
       c->flushing = false;
