@@ -207,6 +207,12 @@ struct CloseBesideQueries
   close_after_ms: Int
 end
 
+## Queries `sql` with one text of `size` characters for each of its placeholders.
+struct QueryAllBig
+  sql: String
+  size: Int
+end
+
 ## Closes a new connection `times` times, each under four tasks that query it.
 struct CloseUnderQueries
   times: Int
@@ -525,6 +531,7 @@ enum Request
   QueryEach(QueryEach)
   CacheBesideBig(CacheBesideBig)
   CloseBesideQueries(CloseBesideQueries)
+  QueryAllBig(QueryAllBig)
   CloseUnderQueries(CloseUnderQueries)
   ExecuteThenCut(ExecuteThenCut)
   StatementCache(StatementCache)

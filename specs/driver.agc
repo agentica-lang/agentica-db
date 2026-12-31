@@ -394,6 +394,7 @@ def act(state: State, req: Request) -> Handled
     Request.QueryEach(a) -> reply_ok(query_each(state, a))
     Request.CacheBesideBig(a) -> reply_ok(cache_beside_big(state, a))
     Request.CloseBesideQueries(a) -> reply_ok(close_beside_queries(state, a))
+    Request.QueryAllBig(a) -> reply_ok(query_all_big(state, a))
     Request.CloseUnderQueries(a) -> reply_ok(close_under_queries(state, a.times))
     Request.ExecuteThenCut(a) -> reply_ok(execute_then_cut(state, a))
     Request.QueryInNewTask(a) -> reply_ok(query_in_new_task(state, a.sql))
@@ -2134,6 +2135,14 @@ def close_beside_queries(state: State, req: Protocol.CloseBesideQueries) -> Stat
       error(message) -> return failed(state, message.message)
       ok(count) -> return recorded(state, Outcome.Counted(count))
     end
+  end
+end
+
+# The parameters are one text, so many big ones take the memory of one here.
+def query_all_big(state: State, req: Protocol.QueryAllBig) -> State
+  with_conn(state) do |conn|
+    count = req.sql.split("?").size - 1
+    return recorded_rows(state, Db.query(conn, req.sql, List.repeat(Db.Value.Text("x" * req.size), count)))
   end
 end
 

@@ -677,6 +677,12 @@ static int float_text(double x, char *out, size_t size) {
   return n;
 }
 
+/* The most bytes that the parameters of a statement take: the server ends the connection at a message of 1 GB
+   (PQ_LARGE_MESSAGE_LIMIT), and some versions of libpq write out of bounds past it (CVE-2025-12818). The rest is for
+   the lengths of 65535 parameters and the other fields of the message. The FFI driver has the same limit
+   (postgres/statement.agc). */
+#define MAX_PARAMS_BYTES (0x3FFFFFFFu - 524288u)
+
 /* Puts PARAMS (a List[Value]) into the text format of the server: an Int, a Float, a Bool (`t`, `f`), a Text as it
    is, a Blob in the hex form of bytea (`\x00ff`). False with the failure in OUT, or with *OVER when they take more
    than LIMIT bytes. */
@@ -712,6 +718,10 @@ static bool bind_all(an_env *env, an_term list, size_t limit, params *p, bool *o
       return false;
     }
     total += need;
+  }
+  if (total > MAX_PARAMS_BYTES) {
+    snprintf(out, size, "postgres error: the parameters take more than 1 GB");
+    return false;
   }
   if (total > limit) {
     *over = true;
